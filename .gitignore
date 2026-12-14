@@ -1,0 +1,47 @@
+# Secrets & environment variables (never commit credentials or API keys)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets/
+
+# Dependencies & package managers
+node_modules/
+.pnp
+.pnp.*
+.pnpm-store/
+
+# Build, cache & test artifacts
+dist/
+build/
+out/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+.cache/
+.turbo/
+tmp/
+temp/
+
+# Logs & local runtime state
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+.fragua/
+runs/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
