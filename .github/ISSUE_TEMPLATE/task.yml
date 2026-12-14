@@ -1,0 +1,26 @@
+name: Phase 0 Task
+description: Track a Fragua Phase 0 workstream linked to Linear (SH0-XX / SMA-YYY)
+labels: ["phase:0"]
+body:
+  - type: input
+    id: linear
+    attributes:
+      label: Linear Ticket
+      description: Reference the SH0-XX and SMA-YYY identifier
+      placeholder: "SH0-03 / SMA-160"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & Deliverables
+      description: What this worktree/PR implements
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Verifiable criteria + TDD & redacted evidence requirements
+    validations:
+      required: true

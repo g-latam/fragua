@@ -9,13 +9,21 @@
 *.secret
 secrets/
 
-# Dependencies & package managers
+# Local git worktrees
+.worktrees/
+
+# Go build & test artifacts
+bin/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Node / TypeScript (benchmark test repositories)
 node_modules/
 .pnp
 .pnp.*
 .pnpm-store/
-
-# Build, cache & test artifacts
 dist/
 build/
 out/
@@ -35,6 +43,7 @@ pnpm-debug.log*
 yarn-debug.log*
 .fragua/
 runs/
+work/lima-state/
 
 # OS & editor files
 .DS_Store
