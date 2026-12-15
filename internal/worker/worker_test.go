@@ -994,7 +994,9 @@ func TestWorkerRealWallTimeTimeoutDuringToolLeavesUncertainOpAndCleansUp(t *test
 	})
 
 	budget := DefaultRunBudget()
-	budget.MaxWallTime = 40 * time.Millisecond
+	// Allow ample headroom for atomic fsync state writes under parallel -race load
+	// so the wall-time timeout triggers reliably while execFn is blocked.
+	budget.MaxWallTime = 250 * time.Millisecond
 
 	w, err := New(Config{
 		Owner:       "worker-real-wt",

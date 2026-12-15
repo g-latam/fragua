@@ -15,6 +15,11 @@ import (
 // out-of-prompt human publish approval matching the exact DiffSHA and HeadSHA.
 var ErrPublishNotApproved = errors.New("publisher: valid human publish approval required for exact diff and head SHA")
 
+// ErrPublishReconciliationRequired is returned when an attempt still has unresolved
+// uncertain operations (such as an ambiguous prior PR creation) and human
+// reconciliation is required before retrying publication.
+var ErrPublishReconciliationRequired = errors.New("publisher: unresolved uncertain operation requires human reconciliation before retry")
+
 // PushRequest describes a non-protected branch push executed outside the sandbox.
 type PushRequest struct {
 	Owner   string
@@ -196,6 +201,10 @@ func (p *Publisher) PublishAuthorizedPR(ctx context.Context, req PublishRequest)
 	attempt, err := resolvePublishAttempt(task, req.AttemptID)
 	if err != nil {
 		return PublishResult{}, err
+	}
+	if attempt.HasUnresolvedUncertainOps() {
+		return PublishResult{}, fmt.Errorf("%w: %w: attempt %s has unresolved uncertain operations",
+			ErrPublishReconciliationRequired, state.ErrUnresolvedUncertainOp, attempt.ID)
 	}
 
 	// Scan diff payload and PR metadata for secrets before any side effects or uncertain ops.

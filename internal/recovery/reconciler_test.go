@@ -1191,3 +1191,49 @@ func TestReconcileEdgeCasesFailClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestReconcileCompletedTaskWithUnresolvedUncertainOpEscalates(t *testing.T) {
+	root := t.TempDir()
+	clk := newManualClock(time.Date(2026, 12, 15, 21, 0, 0, 0, time.UTC))
+	store, err := state.NewFileStore(root, state.WithClock(clk.Now))
+	if err != nil {
+		t.Fatalf("NewFileStore error: %v", err)
+	}
+	cpStore, err := NewCheckpointStore(root, WithCheckpointClock(clk.Now))
+	if err != nil {
+		t.Fatalf("NewCheckpointStore error: %v", err)
+	}
+	rec, err := NewReconciler(store, cpStore, &fakeSandboxRunner{}, newFakeProcessInspector(), clk.Now)
+	if err != nil {
+		t.Fatalf("NewReconciler error: %v", err)
+	}
+
+	seedRunningTask(t, store, "proj-pub", "task-completed-uncertain", "att-1")
+	if _, err := store.TransitionExecution("proj-pub", "task-completed-uncertain", state.ExecutionCompleted, "worker finished cleanly", "worker-1"); err != nil {
+		t.Fatalf("TransitionExecution completed error: %v", err)
+	}
+	// Simulate post-completion GitHub publish recording an uncertain op that timed out ambiguously.
+	if _, err := store.RecordUncertainOp("proj-pub", "task-completed-uncertain", "att-1", state.UncertainOperation{
+		ID:      "publish-pr-1",
+		Kind:    "publish_pr",
+		Intent:  "push branch and open PR",
+		Outcome: state.OutcomeUnknown,
+	}, "publisher"); err != nil {
+		t.Fatalf("RecordUncertainOp error: %v", err)
+	}
+
+	out, err := rec.ReconcileTask(context.Background(), "proj-pub", "task-completed-uncertain", 30*time.Second)
+	if err != nil {
+		t.Fatalf("ReconcileTask error: %v", err)
+	}
+	if out.Action != ActionEscalateHuman {
+		t.Fatalf("expected ActionEscalateHuman for completed task with unresolved publish op, got %s (%s)", out.Action, out.Reason)
+	}
+	if len(out.UnresolvedUncertainOps) != 1 || out.UnresolvedUncertainOps[0] != "publish-pr-1" {
+		t.Fatalf("expected UnresolvedUncertainOps [publish-pr-1], got %v", out.UnresolvedUncertainOps)
+	}
+
+	if _, _, err := rec.VerifyBeforeResume(context.Background(), "proj-pub", "task-completed-uncertain", "worker-2", 30*time.Second); !errors.Is(err, ErrHumanEscalationRequired) {
+		t.Fatalf("VerifyBeforeResume expected ErrHumanEscalationRequired, got %v", err)
+	}
+}

@@ -986,3 +986,62 @@ func TestPublisherValidationAndUniqueArtifacts(t *testing.T) {
 		t.Errorf("CollectedAt = %v, want %v", ev1.CollectedAt, fixedTime)
 	}
 }
+
+func TestPublishAuthorizedPRBlocksBlindRetryWhileUncertainOpUnresolved(t *testing.T) {
+	fx := setupApprovedTaskFixture(t, true)
+	pusher := &stubGitPusher{}
+	gh := &stubGitHubClient{
+		onCreatePR: func(ctx context.Context, req CreatePRRequest) (PullRequestRef, error) {
+			return PullRequestRef{}, ErrGitHubUnavailable
+		},
+	}
+	pub, err := NewPublisher(fx.store, pusher, gh)
+	if err != nil {
+		t.Fatalf("NewPublisher(): %v", err)
+	}
+
+	req := PublishRequest{
+		ProjectID:   fx.projectID,
+		TaskID:      fx.taskID,
+		TargetRepo:  "g-latam/fragua",
+		HeadBranch:  "feat/uncertain-retry",
+		BaseBranch:  "main",
+		Title:       "fix: prevent duplicate PR",
+		DiffSHA:     fx.diffSHA,
+		HeadSHA:     fx.headSHA,
+		DiffPayload: fx.diffPkg.Patch,
+	}
+
+	// First call pushes and fails ambiguously on CreatePullRequest -> publish-pr-1 left OutcomeUnknown.
+	if _, err := pub.PublishAuthorizedPR(context.Background(), req); !errors.Is(err, ErrGitHubUnavailable) {
+		t.Fatalf("first PublishAuthorizedPR() err = %v, want ErrGitHubUnavailable", err)
+	}
+	if len(pusher.calls) != 1 || len(gh.prCalls) != 1 {
+		t.Fatalf("after first attempt: pusher=%d github=%d, want 1/1", len(pusher.calls), len(gh.prCalls))
+	}
+
+	// Blind retry before human reconciliation MUST fail closed with ZERO extra pushes or PR calls.
+	gh.onCreatePR = nil
+	_, retryErr := pub.PublishAuthorizedPR(context.Background(), req)
+	if !errors.Is(retryErr, ErrPublishReconciliationRequired) || !errors.Is(retryErr, state.ErrUnresolvedUncertainOp) {
+		t.Fatalf("blind retry err = %v, want ErrPublishReconciliationRequired wrapping state.ErrUnresolvedUncertainOp", retryErr)
+	}
+	if len(pusher.calls) != 1 || len(gh.prCalls) != 1 {
+		t.Fatalf("blind retry triggered duplicate side effects: pusher=%d github=%d, want 1/1", len(pusher.calls), len(gh.prCalls))
+	}
+
+	// Once human confirms the PR was NOT created remotely, a subsequent publish succeeds cleanly.
+	if _, err := fx.store.ResolveUncertainOp(
+		fx.projectID, fx.taskID, fx.attemptID, "publish-pr-1",
+		state.OutcomeConfirmedNotApplied, "human verified no remote PR exists", "human-reviewer",
+	); err != nil {
+		t.Fatalf("ResolveUncertainOp(): %v", err)
+	}
+	res, err := pub.PublishAuthorizedPR(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PublishAuthorizedPR() after human resolution err = %v", err)
+	}
+	if res.PR.Number != 1 || len(pusher.calls) != 2 || len(gh.prCalls) != 2 {
+		t.Fatalf("unexpected post-resolution result: res=%+v pusher=%d github=%d", res, len(pusher.calls), len(gh.prCalls))
+	}
+}

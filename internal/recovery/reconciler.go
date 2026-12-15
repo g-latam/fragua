@@ -291,6 +291,22 @@ func (r *Reconciler) reconcileTaskLocked(
 	}
 
 	if !isReconcilableStatus(task.ExecutionStatus) {
+		cp, cpErr := r.checkpoints.LoadCheckpoint(projectID, taskID)
+		hasCP := cpErr == nil
+		if cpErr != nil && !errors.Is(cpErr, ErrCheckpointNotFound) {
+			return ReconcileOutcome{}, cpErr
+		}
+		if unresolvedOps := collectUnresolvedUncertainOps(task, cp, hasCP); len(unresolvedOps) > 0 {
+			outcome.UnresolvedUncertainOps = unresolvedOps
+			outcome.Action = ActionEscalateHuman
+			outcome.Reason = fmt.Sprintf("unresolved uncertain operations require human reconciliation: %s",
+				strings.Join(unresolvedOps, ", "))
+			if err := r.recordReconcileAudit(outcome); err != nil {
+				return ReconcileOutcome{}, err
+			}
+			return outcome, nil
+		}
+
 		outcome.Action = ActionNoop
 		outcome.Reason = fmt.Sprintf("task status %q does not require recovery reconciliation", task.ExecutionStatus)
 		if err := r.recordReconcileAudit(outcome); err != nil {
