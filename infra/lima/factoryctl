@@ -69,8 +69,14 @@ setup_isolated_lima_home() {
       ;;
   esac
 
-  mkdir -p "${ISOLATED_LIMA_HOME}"
+  # Use an underscore-prefixed synthetic HOME directory so limactl ignores it
+  # when scanning instance subdirectories under LIMA_HOME (limactl v2 panics in
+  # limayaml.init() when $HOME is unset; host $HOME is never needed or exposed).
+  mkdir -p "${ISOLATED_LIMA_HOME}" "${ISOLATED_LIMA_HOME}/_fragua_home"
   export LIMA_HOME="${ISOLATED_LIMA_HOME}"
+  if [ -z "${HOME:-}" ]; then
+    export HOME="${ISOLATED_LIMA_HOME}/_fragua_home"
+  fi
 }
 
 cmd_validate() {

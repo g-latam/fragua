@@ -359,4 +359,27 @@ func TestFactoryCtl_UnsetHomeAndWorkdirTraversal(t *testing.T) {
 	if !strings.Contains(string(out), "traversal") && !strings.Contains(string(out), "FRAGUA_WORKDIR") {
 		t.Fatalf("expected traversal/workdir rejection error, got: %s", string(out))
 	}
+
+	// 3. When HOME is unset, factoryctl must synthesize an isolated controller HOME
+	// inside FRAGUA_LIMA_HOME before invoking limactl (limactl v2 panics if $HOME is unset).
+	probeBin := t.TempDir()
+	probeLima := filepath.Join(probeBin, "limactl")
+	probeScript := "#!/usr/bin/env bash\necho \"HOME=${HOME:-UNSET}\"\necho \"LIMA_HOME=${LIMA_HOME:-UNSET}\"\n"
+	if err := os.WriteFile(probeLima, []byte(probeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	valCmd := exec.Command(scriptPath, "validate")
+	valCmd.Env = []string{
+		"PATH=" + probeBin + ":/usr/bin:/bin",
+		"FRAGUA_LIMA_HOME=" + limaHome,
+		"FRAGUA_LIMA_TEMPLATE=" + filepath.Join("..", "..", "infra", "lima", "factory.yaml"),
+	}
+	valOut, err := valCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("factoryctl validate failed with HOME unset: %v (output=%s)", err, string(valOut))
+	}
+	wantHome := "HOME=" + filepath.Join(limaHome, "_fragua_home")
+	if !strings.Contains(string(valOut), wantHome) {
+		t.Fatalf("expected isolated controller HOME %q in limactl env, got:\n%s", wantHome, string(valOut))
+	}
 }
