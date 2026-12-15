@@ -865,4 +865,3 @@ func TestFileStore_EdgeCasesValidationAndRevocation(t *testing.T) {
 		t.Fatalf("ListEvents empty project = (%v, %v), want empty", emptyEvents, err)
 	}
 }
-

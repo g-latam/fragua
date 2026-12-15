@@ -550,4 +550,3 @@ func TestTaskApprovalHelpers(t *testing.T) {
 		t.Fatal("changing HeadSHA must invalidate publish approval")
 	}
 }
-
