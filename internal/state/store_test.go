@@ -865,3 +865,92 @@ func TestFileStore_EdgeCasesValidationAndRevocation(t *testing.T) {
 		t.Fatalf("ListEvents empty project = (%v, %v), want empty", emptyEvents, err)
 	}
 }
+
+func TestFileStore_RecordAuditEventAndStrictBoundSHA(t *testing.T) {
+	dir := t.TempDir()
+	clk := newFakeClock(time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC))
+	store, err := NewFileStore(dir, WithClock(clk.Now))
+	if err != nil {
+		t.Fatalf("NewFileStore failed: %v", err)
+	}
+
+	if _, err := store.CreateTask(Task{
+		ID:        "task-sha",
+		ProjectID: "proj-a",
+		Title:     "Strict SHA binding",
+		DiffSHA:   "diff-1",
+		HeadSHA:   "head-1",
+	}, "seto"); err != nil {
+		t.Fatalf("CreateTask failed: %v", err)
+	}
+
+	// Recording a custom audit event appends to events.jsonl strictly scoped to project.
+	if err := store.RecordAuditEvent("proj-a", "task-sha", "approval_rejected_non_human", "agent-1", map[string]any{
+		"actor_type": "agent",
+	}); err != nil {
+		t.Fatalf("RecordAuditEvent failed: %v", err)
+	}
+	if err := store.RecordAuditEvent("../bad", "task-sha", "ev", "a", nil); !errors.Is(err, ErrInvalidID) {
+		t.Fatalf("RecordAuditEvent invalid project err = %v, want ErrInvalidID", err)
+	}
+	if err := store.RecordAuditEvent("proj-a", "../bad", "ev", "a", nil); !errors.Is(err, ErrInvalidID) {
+		t.Fatalf("RecordAuditEvent invalid task err = %v, want ErrInvalidID", err)
+	}
+	if err := store.RecordAuditEvent("proj-a", "task-sha", "   ", "a", nil); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatalf("RecordAuditEvent empty type err = %v, want ErrInvalidRecord", err)
+	}
+
+	eventsA, err := store.ListEvents("proj-a")
+	if err != nil {
+		t.Fatalf("ListEvents proj-a failed: %v", err)
+	}
+	if len(eventsA) != 2 || eventsA[1].Type != "approval_rejected_non_human" || eventsA[1].Seq != 2 {
+		t.Fatalf("unexpected proj-a events: %+v", eventsA)
+	}
+	eventsB, err := store.ListEvents("proj-b")
+	if err != nil || len(eventsB) != 0 {
+		t.Fatalf("proj-b events leaked: (%+v, %v)", eventsB, err)
+	}
+
+	// Explicit BoundDiffSHA mismatch must fail even when TargetSHA == HeadSHA.
+	if _, err := store.RecordApproval("proj-a", "task-sha", Approval{
+		ID:           "pub-stale-diff",
+		Scope:        ApprovalScopePublish,
+		Approver:     "seto",
+		ActorType:    ActorHuman,
+		TargetSHA:    "head-1",
+		BoundDiffSHA: "diff-stale",
+		BoundHeadSHA: "head-1",
+		Decision:     DecisionApproved,
+	}); !errors.Is(err, ErrInvalidApproval) {
+		t.Fatalf("RecordApproval stale BoundDiffSHA err = %v, want ErrInvalidApproval", err)
+	}
+
+	// Explicit BoundHeadSHA mismatch must fail even when TargetSHA == DiffSHA.
+	if _, err := store.RecordApproval("proj-a", "task-sha", Approval{
+		ID:           "pub-stale-head",
+		Scope:        ApprovalScopePublish,
+		Approver:     "seto",
+		ActorType:    ActorHuman,
+		TargetSHA:    "diff-1",
+		BoundDiffSHA: "diff-1",
+		BoundHeadSHA: "head-stale",
+		Decision:     DecisionApproved,
+	}); !errors.Is(err, ErrInvalidApproval) {
+		t.Fatalf("RecordApproval stale BoundHeadSHA err = %v, want ErrInvalidApproval", err)
+	}
+
+	// Exact match on both BoundDiffSHA and BoundHeadSHA succeeds.
+	if _, err := store.RecordApproval("proj-a", "task-sha", Approval{
+		ID:           "pub-exact",
+		Scope:        ApprovalScopePublish,
+		Approver:     "seto",
+		ActorType:    ActorHuman,
+		TargetSHA:    "head-1",
+		BoundDiffSHA: "diff-1",
+		BoundHeadSHA: "head-1",
+		Decision:     DecisionApproved,
+	}); err != nil {
+		t.Fatalf("RecordApproval exact SHAs failed: %v", err)
+	}
+}
