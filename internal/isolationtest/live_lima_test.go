@@ -191,13 +191,13 @@ func TestL1_GuestIdentityCapabilitiesAndReadOnlyFS(t *testing.T) {
 	if err != nil || statusRes.ExitCode != 0 {
 		t.Fatalf("cat /proc/self/status failed: exit=%d err=%v stderr=%q", statusRes.ExitCode, err, statusRes.Stderr)
 	}
-	if !strings.Contains(statusRes.Stdout, "NoNewPrivileges:\t1") {
-		t.Fatalf("/proc/self/status missing NoNewPrivileges:\\t1:\n%s", statusRes.Stdout)
+	if !strings.Contains(statusRes.Stdout, "NoNewPrivs:\t1") {
+		t.Fatalf("/proc/self/status missing NoNewPrivs:\\t1:\n%s", statusRes.Stdout)
 	}
 	if !strings.Contains(statusRes.Stdout, "CapEff:\t0000000000000000") {
 		t.Fatalf("/proc/self/status missing CapEff:\\t0000000000000000:\n%s", statusRes.Stdout)
 	}
-	t.Logf("L1 verified: uid=2000 user=factory-task arch=aarch64 NoNewPrivileges=1 CapEff=0000000000000000")
+	t.Logf("L1 verified: uid=2000 user=factory-task arch=aarch64 NoNewPrivs=1 CapEff=0000000000000000")
 
 	sudoRes, sudoErr := execLiveGuest(t, env, sandbox.ExecRequest{
 		TaskID:  taskID,
