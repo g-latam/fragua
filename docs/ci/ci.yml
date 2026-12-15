@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go Vet & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with Race Detector
+        run: go test -race -cover ./...
+
+  benchmark-ts:
+    name: Synthetic TypeScript Benchmark Repos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run Repo A baseline tests (if present)
+        run: |
+          if [ -f benchmark/repo-a/package.json ]; then
+            npm --prefix benchmark/repo-a test
+          else
+            echo "benchmark/repo-a not present yet — skipping"
+          fi
+
+      - name: Run Repo B baseline tests (if present)
+        run: |
+          if [ -f benchmark/repo-b/package.json ]; then
+            npm --prefix benchmark/repo-b test
+          else
+            echo "benchmark/repo-b not present yet — skipping"
+          fi
+
+  lima-scripts:
+    name: Lima Script Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash syntax on infra/lima scripts (if present)
+        run: |
+          if [ -f infra/lima/factoryctl ]; then
+            bash -n infra/lima/factoryctl
+          else
+            echo "infra/lima/factoryctl not present yet — skipping"
+          fi
