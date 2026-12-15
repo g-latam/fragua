@@ -1,0 +1,14 @@
+{
+  "name": "@fragua-benchmark/repo-b",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Synthetic Config/Manifest Parser library for Fragua SH0-04/SH0-05/SH0-11 cross-repo isolation",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "lint": "node scripts/lint.mjs"
+  }
+}
