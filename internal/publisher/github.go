@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -295,13 +296,13 @@ func (c *HTTPGitHubClient) setHeaders(req *http.Request, hasBody bool) {
 func (c *HTTPGitHubClient) doJSONRequest(req *http.Request) ([]byte, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: github transport failed", ErrGitHubUnavailable)
+		return nil, mapGitHubTransportError(req.Context(), err, "github transport failed")
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubRespBytes))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read github response failed", ErrGitHubUnavailable)
+		return nil, mapGitHubTransportError(req.Context(), err, "read github response failed")
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -309,6 +310,21 @@ func (c *HTTPGitHubClient) doJSONRequest(req *http.Request) ([]byte, error) {
 	}
 
 	return nil, mapGitHubHTTPError(resp.StatusCode, resp.Header)
+}
+
+func mapGitHubTransportError(ctx context.Context, err error, fallback string) error {
+	// Never include raw transport errors or URLs to avoid leaking tokens or host details.
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w: github request timed out: %w", ErrGitHubUnavailable, context.DeadlineExceeded)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("%w: github request timed out: %w", ErrGitHubUnavailable, context.DeadlineExceeded)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("%w: github request canceled: %w", ErrGitHubUnavailable, context.Canceled)
+	}
+	return fmt.Errorf("%w: %s", ErrGitHubUnavailable, fallback)
 }
 
 func mapGitHubHTTPError(status int, headers http.Header) error {

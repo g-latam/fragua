@@ -474,4 +474,14 @@ func TestHTTPGitHubClientTimeout(t *testing.T) {
 	if !errors.Is(err, ErrGitHubUnavailable) {
 		t.Fatalf("timeout error = %v, want ErrGitHubUnavailable", err)
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout error = %v, want errors.Is(_, context.DeadlineExceeded)", err)
+	}
+
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	_, err = client.GetCommitChecks(cancelCtx, "g-latam", "fragua", "abcdef0123456789abcdef0123456789abcdef01")
+	if !errors.Is(err, ErrGitHubUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel error = %v, want ErrGitHubUnavailable wrapping context.Canceled", err)
+	}
 }
