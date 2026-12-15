@@ -314,6 +314,14 @@ func (s *FileStore) RecordApproval(projectID ProjectID, taskID TaskID, approval 
 			return Approval{}, fmt.Errorf("%w: publish target_sha %q matches neither current diff_sha %q nor head_sha %q",
 				ErrInvalidApproval, approval.TargetSHA, task.DiffSHA, task.HeadSHA)
 		}
+		if approval.BoundDiffSHA != "" && approval.BoundDiffSHA != task.DiffSHA {
+			return Approval{}, fmt.Errorf("%w: publish bound_diff_sha %q does not match current diff_sha %q",
+				ErrInvalidApproval, approval.BoundDiffSHA, task.DiffSHA)
+		}
+		if approval.BoundHeadSHA != "" && approval.BoundHeadSHA != task.HeadSHA {
+			return Approval{}, fmt.Errorf("%w: publish bound_head_sha %q does not match current head_sha %q",
+				ErrInvalidApproval, approval.BoundHeadSHA, task.HeadSHA)
+		}
 		approval.BoundDiffSHA = task.DiffSHA
 		approval.BoundHeadSHA = task.HeadSHA
 	}
@@ -831,6 +839,26 @@ func (s *FileStore) ListEvents(projectID ProjectID) ([]AuditEvent, error) {
 	defer s.mu.Unlock()
 
 	return s.readEventsLocked(projectID)
+}
+
+// RecordAuditEvent appends an explicit audit entry to the project's append-only events.jsonl ledger.
+func (s *FileStore) RecordAuditEvent(projectID ProjectID, taskID TaskID, eventType, actor string, payload map[string]any) error {
+	if err := projectID.Validate(); err != nil {
+		return err
+	}
+	if taskID != "" {
+		if err := taskID.Validate(); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(eventType) == "" {
+		return fmt.Errorf("%w: event type must not be empty", ErrInvalidRecord)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.appendEventLocked(projectID, taskID, eventType, actor, payload)
 }
 
 // AcquireLease acquires a durable execution lease and records the event in the project's audit log.
