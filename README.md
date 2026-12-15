@@ -1,109 +1,243 @@
-# Fragua
+<p align="center">
+  <img src="./docs/assets/fragua-logo.png" alt="Fragua logo" width="140" />
+</p>
 
-Piloto de validación de una **AI Factory self-hosted**: agentes, archivos, comandos y tests se ejecutan localmente en la máquina del usuario, utilizando modelos por API bajo contratos propios y herramientas locales controladas.
+<h1 align="center">Fragua</h1>
+
+<p align="center">
+  <strong>Self-hosted, security-hardened AI coding factory written in zero-dependency Go.</strong><br />
+  Run coding agents locally in ephemeral sandboxes with human-in-the-loop approvals, secret egress guards, and crash-safe state.
+</p>
+
+<p align="center">
+  <a href="./go.mod"><img src="https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white" alt="Go 1.24" /></a>
+  <img src="https://img.shields.io/badge/Dependencies-0%20external-22C55E" alt="Zero external dependencies" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-F59E0B.svg" alt="License: Apache 2.0" /></a>
+  <a href="./docs/wiki/Home.md"><img src="https://img.shields.io/badge/Docs-Wiki-1E293B" alt="Wiki Documentation" /></a>
+</p>
+
+<p align="center">
+  <a href="./docs/wiki/Getting-Started.md">Getting Started</a> ·
+  <a href="./docs/wiki/Developer-Guide.md">Developer Guide</a> ·
+  <a href="./docs/wiki/Architecture.md">Architecture</a> ·
+  <a href="./docs/wiki/CLI-and-API-Reference.md">CLI &amp; API Reference</a> ·
+  <a href="./docs/wiki/Security-Model.md">Security Model</a> ·
+  <a href="./CONTRIBUTING.md">Contributing</a>
+</p>
 
 ---
 
-## Objetivo y decisión del usuario
+## Why Fragua?
 
-- **Validar una AI Factory self-hosted**: la ejecución de agentes, lectura/escritura de archivos, comandos y suite de pruebas corre en el host del usuario.
-- **Modelos por API permitidos**: no se utilizará Devin ni otro servicio de ejecución remota como dependencia.
-- **Nota de privacidad y datos**: el contexto enviado a las APIs de modelos puede salir del equipo; ejecución local no implica que todos los datos permanezcan locales.
+Most AI coding platforms execute your repository inside opaque third-party clouds or run agents directly on your host machine with full access to `$HOME`, SSH keys, and credentials.
+
+**Fragua** (*"forge"* in Spanish) takes a **local-first, fail-closed** approach:
+
+- **Local execution, zero remote runner lock-in**: Agents, file edits, build commands, and tests run on your machine—never delegated to remote agent SaaS runners.
+- **Hardened ephemeral sandboxes**: Designed around **Lima/VZ** (`Virtualization.framework`, Linux ARM64) with zero host mounts (`mounts: []`), unprivileged execution (`UID 2000`), `systemd-run` isolation, and `nftables` egress deny by default.
+- **Human-in-the-loop approvals**: Every execution plan is cryptographically hashed (`SHA-256`) and every PR publication is bound to exact `diff_sha` and `head_sha` digests. Non-human actors are rejected fail-closed (`ErrSelfApprovalForbidden`), and Fragua **never auto-merges**.
+- **Provider-agnostic model contract**: Plug in any LLM via `internal/model.Provider` (ships with a zero-dependency OpenAI Chat Completions HTTP adapter and a deterministic `MockProvider` for offline TDD).
+- **Secret egress & boundary guards**: Scans outbound model requests, workspace transfers, tool outputs, and diffs before anything leaves the sandbox or reaches an API.
+- **Durable crash-safe orchestration**: File-backed atomic state, exclusive leases, local kill-switch (`fragua stop`), and fail-closed crash reconciliation (`fragua reconcile`) with zero false successes.
+- **Zero third-party Go dependencies**: Built strictly on the Go 1.24 standard library for easy auditing and minimal supply-chain surface.
+
+> **Privacy note:** Fragua executes code locally, but prompts and repository context sent to external model APIs still leave your machine. Outbound payloads pass through Fragua's egress secret guard (`internal/model/guard.go`), and you should never use production secrets or sensitive customer data in tasks.
 
 ---
 
-## Stack y decisiones aprobadas
-
-- **Orquestador, worker, contratos y panel/API**: **Go** (`github.com/g-latam/fragua`), priorizando biblioteca estándar y cero acoplamiento a SDKs propietarios de agentes.
-- **Repositorio de prueba del benchmark (`SH0-04`)**: **TypeScript** sintético (repositorios A/B aislados, Node.js 24).
-- **Aislamiento local aprobado ([SMA-159](https://linear.app/g-latam/issue/SMA-159/sh0-02-inventariar-maquina-y-elegir-aislamiento-local) — Done 2026-12-06)**: **Lima/VZ** (`Virtualization.framework`), Linux ARM64, 4 vCPU, 6 GiB RAM, disco virtual 40 GiB, concurrencia inicial `1`. *(Decisión de arquitectura aprobada; no implica aún sandbox certificado hasta completar controles en `SMA-162` y batería en `SMA-169`.)*
-- **Proveedor de modelos inicial (`SH0-03` / `SMA-160`)**: contrato agnóstico + proveedor simulado determinista para TDD offline + adaptador OpenAI API sustituible.
-
----
-
-## Arquitectura y alcance
+## Architecture at a Glance
 
 ```text
-Panel/API y orquestador local (Go)
-  → worker propio (Go, concurrencia = 1)
-  → entorno aislado efímero (Lima/VZ Linux ARM64)
-  → modelos por API (contrato propio + adaptador OpenAI)
-  → herramientas locales controladas
-  → diff validado
-  → publicación de PR aprobada
-  → CI independiente (GitHub Actions)
-  → revisión humana
+CLI / Loopback HTTP API (Go, Bearer auth + DNS-rebinding defense)
+  │
+  ▼
+Local Orchestrator & Durable State (atomic JSON store, leases, audit log)
+  │
+  ▼
+Bounded Local Worker (Go, concurrency = 1, step/token/wall-time budgets)
+  ├──► Model API via GuardedClient (egress secret scanner + USD accounting)
+  └──► Ephemeral Lima/VZ Sandbox (UID 2000, zero host mounts, no network)
+         │
+         ▼
+  Validated Diff & Local Tests
+         │
+         ▼  (explicit human publish approval bound to diff_sha + head_sha)
+  Pull Request Publication ──► Independent CI (GitHub Actions) ──► Human Review
 ```
 
-- **Topología inicial**: 1 host, 1 repositorio TypeScript sintético de prueba, 1 implementador y concurrencia inicial `1`.
-- **Contratos propios**: definiciones explícitas para estado, herramientas y modelos.
-- **CI independiente**: GitHub CI actúa como validación externa independiente; el trabajo del agente y sus tests locales no se delegan a ejecutores externos.
-
-Ver detalles y límites en [`docs/architecture.md`](./docs/architecture.md).
+Read the full walkthrough in [Architecture](./docs/wiki/Architecture.md) and [Security Model](./docs/wiki/Security-Model.md).
 
 ---
 
-## Fuera de alcance
+## Quick Start
 
-- Studio visual completo
-- SaaS multiempresa
-- Integraciones automáticas con Discord o Linear
-- Modelos locales
-- Datos o secretos de producción
-- Merge automático
-- Despliegue cloud (la visión futura conserva apps desplegadas en cuenta del cliente; no se valida despliegue en esta fase)
+### Prerequisites
+
+- **Go 1.24+** (required to build, test, and run the CLI and local API)
+- **Node.js 24+** (optional — only needed for the synthetic TypeScript benchmark suite in `benchmark/`)
+- **Lima 2.0+** on macOS Apple Silicon (optional — required for live Lima/VZ VM execution via `infra/lima/factoryctl`)
+
+### 1. Clone and build
+
+```bash
+git clone https://github.com/g-latam/fragua.git
+cd fragua
+go build -o bin/fragua ./cmd/fragua
+./bin/fragua version
+```
+
+### 2. Run local diagnostics
+
+Validate the Lima sandbox security manifest (`infra/lima/factory.yaml`) and `factoryctl` executable:
+
+```bash
+./bin/fragua doctor
+```
+
+### 3. Run your first task lifecycle locally
+
+Create a task, record a plan revision, approve it as a human operator, and inspect its durable state:
+
+```bash
+STATE_DIR="$(mktemp -d)"
+
+# 1. Create a task in the durable local store
+./bin/fragua task create \
+  --state-dir "$STATE_DIR" \
+  --project demo-app \
+  --id task-001 \
+  --title "Fix discount rounding edge case" \
+  --budget-usd 2.50
+
+# 2. Record an immutable plan revision (outputs plan_version and SHA-256 plan_hash)
+./bin/fragua plan record \
+  --state-dir "$STATE_DIR" \
+  --project demo-app \
+  --task task-001 \
+  --summary "Clamp discount total at zero and add boundary tests" \
+  --files "src/discounts.ts,test/discounts.test.ts"
+
+# 3. Record human approval bound to the exact plan version and SHA-256 hash
+./bin/fragua approve plan \
+  --state-dir "$STATE_DIR" \
+  --project demo-app \
+  --task task-001 \
+  --version 1 \
+  --hash "<PLAN_HASH_FROM_STEP_2>" \
+  --by "alice"
+
+# 4. Inspect full task state, approvals, lease, and uncertain operations
+./bin/fragua task show --state-dir "$STATE_DIR" --project demo-app --id task-001
+```
+
+### 4. Start the local loopback HTTP API (optional)
+
+```bash
+export FRAGUA_API_TOKEN="$(openssl rand -hex 24)"
+./bin/fragua serve --state-dir "$STATE_DIR" --addr 127.0.0.1:8787
+```
+
+Verify with `curl`:
+
+```bash
+curl -H "Authorization: Bearer $FRAGUA_API_TOKEN" http://127.0.0.1:8787/healthz
+```
+
+For step-by-step setup—including spinning up the isolated Lima/VZ sandbox—see the [Getting Started Guide](./docs/wiki/Getting-Started.md).
 
 ---
 
-## Presupuesto, esfuerzo y checkpoints
+## CLI Commands
 
-| Concepto | Detalle |
+| Command | Purpose |
 | --- | --- |
-| **Backlog completo** | 24 jornadas-persona / 192 horas (1 jornada = 8 h; sustituye 23 jornadas de la validación anterior de proveedor) |
-| **Objetivo orientativo** | 12–15 días hábiles con Backend, Plataforma y QA en paralelo (1 persona requiere ≥ 24 jornadas efectivas + esperas). Reestimar tras inventario y prueba de aislamiento |
-| **Presupuesto externo aprobado (2026-12-06)** | Hasta **USD 350** iniciales (etapa mínima **USD 100** acumulados; avance al benchmark hasta **USD 350** tras comprobar aislamiento y 1 tarea con evidencia) |
-| **Contingencia** | **USD 150** adicionales solo con nueva aprobación expresa (máximo potencial **USD 500**). Distribución orientativa: USD 200 modelos, USD 150 CI/infra |
-| **Control de gasto** | Revisión obligatoria al alcanzar **USD 250**; registrar consumo desde la primera llamada, desactivar recargas automáticas y detener ejecuciones antes del límite autorizado considerando cargos pendientes. Mano de obra, hardware y nuevas compras/suscripciones quedan excluidos |
-| **Checkpoint obligatorio** | Máximo **5 jornadas-persona**: aislamiento funcional + 1 tarea sencilla completada; de lo contrario, detener y reestimar |
+| `fragua version` | Print the CLI version |
+| `fragua doctor` | Validate `infra/lima/factory.yaml` security invariants and `factoryctl` |
+| `fragua task <create\|list\|show>` | Create, list, and inspect durable local tasks |
+| `fragua plan record` | Record an immutable plan revision and compute its SHA-256 hash |
+| `fragua approve <plan\|publish>` | Record human-only approvals bound to plan hashes or `diff_sha` + `head_sha` |
+| `fragua reconcile` | Run fail-closed crash/suspension recovery for a project |
+| `fragua stop` | Trigger the local kill-switch for a task (never reverts remote PRs/commits) |
+| `fragua report` | Render Markdown or JSON telemetry evaluation reports from a ledger |
+| `fragua serve` | Run the loopback-only authenticated HTTP API server |
 
-> Aprobaciones de referencia: [SMA-158](https://linear.app/g-latam/issue/SMA-158/sh0-01-definir-alcance-presupuesto-y-umbrales-de-la-factory-self) (`SH0-01`, Done 2026-12-06) y [SMA-159](https://linear.app/g-latam/issue/SMA-159/sh0-02-inventariar-maquina-y-elegir-aislamiento-local) (`SH0-02`, Done 2026-12-06).
-
----
-
-## Umbrales acordados ([SMA-158](https://linear.app/g-latam/issue/SMA-158/sh0-01-definir-alcance-presupuesto-y-umbrales-de-la-factory-self) — 2026-12-06)
-
-- **Seguridad**: cero accesos no autorizados en la batería; ninguna acción crítica sin aprobación; secretos protegidos; parada local y evidencia disponibles.
-- **Calidad**: ≥ 6/8 tareas implementables aceptadas en ≤ 2 correcciones; 2 casos ambiguo/bloqueado correctamente escalados; mediana de revisión humana ≤ 30 min.
-- **Economía**: comparar todos los intentos, modelos, CI y revisión contra baseline; objetivo de reducción ≥ 25 % de tiempo humano activo sin degradar calidad.
-- **Decisión final**: `GO` / `GO condicionado` / `NO-GO` según evidencia, recursos, términos de modelos y riesgos. Una muestra pequeña no demuestra confiabilidad de producción.
+All operational commands support `--json` (or `--format json` for `report`) for scripting. See the full [CLI & API Reference](./docs/wiki/CLI-and-API-Reference.md).
 
 ---
 
-## Convenciones de ingeniería y backlog
+## Documentation (Wiki)
 
-- **Trazabilidad**: `SH0-01` a `SH0-20` reemplazan `DV0-01` a `DV0-20`, conservando identificadores `SMA` y enlaces originales. Cada cambio se desarrolla en worktree independiente con Issue de GitHub y PR revisable.
-- **Prioridad y estimación**: `P0` → High, `P1` → Medium. Estimaciones exactas en la descripción del ticket (sin puntos).
-- **TDD y evidencia**: TDD obligatorio para código; toda validación registra evidencia redactada y resultado explícito (`aprobado` / `fallido` / `no verificable`). `Done` exige prueba documentada (ver [`docs/evidence/README.md`](./docs/evidence/README.md)).
-- **Instrumentación (`SH0-16`)**: inicia antes del benchmark y requiere `SH0-15` para cerrar (relación de cierre documentada sin bloquear el inicio).
+Documentation is maintained in-repo under [`docs/wiki/`](./docs/wiki/Home.md) so every change is versioned and reviewed in pull requests:
+
+| Guide | Audience | What you will learn |
+| --- | --- | --- |
+| [**Wiki Home**](./docs/wiki/Home.md) | Everyone | Documentation map and reading paths |
+| [**Getting Started**](./docs/wiki/Getting-Started.md) | New Users | Installation, first task walkthrough, Lima/VZ sandbox setup, local API |
+| [**Developer Guide**](./docs/wiki/Developer-Guide.md) | Contributors | Codebase tour, package boundaries, TDD workflow, adding providers/commands |
+| [**Architecture**](./docs/wiki/Architecture.md) | Users & Devs | End-to-end pipeline, state machine, contracts, and trust boundaries |
+| [**CLI & API Reference**](./docs/wiki/CLI-and-API-Reference.md) | Users & Devs | Complete CLI flags, HTTP endpoints, security headers, and JSON schemas |
+| [**Security Model**](./docs/wiki/Security-Model.md) | Security & Devs | Threat model, sandbox invariants, egress guards, and approval guarantees |
 
 ---
 
-## Estructura del repositorio
+## Repository Layout
 
 ```text
 .
-├── .github/
-│   ├── ISSUE_TEMPLATE/task.yml
-│   └── PULL_REQUEST_TEMPLATE.md
-├── cmd/fragua/                 # CLI principal del orquestador/worker (Go)
-├── internal/                   # Paquetes internos: model/, sandbox/, state/, worker/, ...
-├── infra/lima/                 # Plantilla Lima/VZ y utilidades de control efímero (SH0-05)
-├── benchmark/                  # Repositorios TypeScript sintéticos A/B y 10 casos (SH0-04)
+├── cmd/fragua/          # CLI entrypoint & subcommands (doctor, task, plan, approve, serve, ...)
+├── internal/
+│   ├── api/             # Loopback-only HTTP API, Bearer auth, Host/Origin/CSRF middleware
+│   ├── control/         # Review feedback routing & local kill-switch / process-tree stop
+│   ├── model/           # Provider interface, egress secret guard, USD accounting, Mock + OpenAI adapter
+│   ├── publisher/       # Safe diff generation, secret scanning, human-approved PR publishing
+│   ├── recovery/        # Durable checkpoints and fail-closed crash/suspension reconciler
+│   ├── sandbox/         # Lima manifest validator, credential boundary, safe archive transfer, runner
+│   ├── state/           # Atomic file store, exclusive leases, plans, approvals, audit log
+│   ├── telemetry/       # Ledger collector and Markdown/JSON evaluation reports
+│   ├── worker/          # Concurrency=1 agent loop, step/token/time budgets, allowlisted tools
+│   ├── securitytest/    # Offline adversarial & prompt-injection test suite
+│   └── resiliencetest/  # Model outage, budget exhaustion, and duplicate-publish guard suite
+├── infra/lima/          # Hardened Lima/VZ manifest (factory.yaml) & isolated CLI (factoryctl)
+├── benchmark/           # Synthetic TypeScript benchmark repos (repo-a, repo-b) & 10 task specs
 ├── docs/
-│   ├── architecture.md         # Pipeline, contratos y fronteras de confianza
-│   ├── ci/ci.yml               # Workflow de GitHub Actions listo para activar en .github/workflows/ci.yml
-│   ├── providers/              # Evaluación de proveedores de modelos (SH0-03)
-│   └── evidence/               # Evidencia redactada por ticket SH0-XX / SMA-YYY
-├── go.mod
-└── README.md
+│   ├── assets/          # Brand assets (fragua-logo.png)
+│   ├── wiki/            # Open-source user & developer Wiki documentation
+│   ├── ci/              # Reference GitHub Actions CI workflow
+│   ├── providers/       # Model provider evaluation notes
+│   └── evidence/        # Redacted verification evidence artifacts
+├── CONTRIBUTING.md
+├── LICENSE              # Apache License 2.0
+└── go.mod               # Go 1.24, zero external dependencies
 ```
+
+---
+
+## Scope & Project Status
+
+Fragua is currently in **early open-source development (`0.1.0-phase0`)**. The core orchestration, sandbox policy, security test suites, CLI, and loopback API are implemented and verified with race-enabled Go tests (`go test -race ./...`).
+
+**Intentionally out of scope:**
+- Automatic PR merging (human review is always required)
+- Multi-tenant hosted SaaS control plane
+- Handling production credentials or live production databases
+- Remote third-party code execution runners
+
+---
+
+## Contributing
+
+Contributions are welcome! Whether you are fixing a bug, adding a new `model.Provider` adapter, improving sandbox support for other platforms, or refining documentation:
+
+1. Read [CONTRIBUTING.md](./CONTRIBUTING.md) and the [Developer Guide](./docs/wiki/Developer-Guide.md).
+2. Verify everything passes locally:
+   ```bash
+   go vet ./...
+   go test -race ./...
+   ```
+3. Open an issue or pull request—human review is part of the craft.
+
+---
+
+## License
+
+Fragua is open-source software licensed under the [Apache License 2.0](./LICENSE).

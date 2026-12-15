@@ -1,0 +1,71 @@
+name: Sync Docs to GitHub Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/wiki/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-wiki
+  cancel-in-progress: false
+
+jobs:
+  sync-wiki:
+    name: Sync docs/wiki to GitHub Wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+
+      - name: Checkout GitHub Wiki repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: .wiki-repo
+          persist-credentials: true
+
+      - name: Mirror docs/wiki and rewrite relative asset/repo links
+        env:
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          find .wiki-repo -maxdepth 1 -type f -name '*.md' -delete
+          cp docs/wiki/*.md .wiki-repo/
+
+          python3 - <<'PY'
+          import glob, os, re
+
+          repo = os.environ["REPO_SLUG"]
+          raw_assets = f"https://raw.githubusercontent.com/{repo}/main/docs/assets/"
+          blob_root = f"https://github.com/{repo}/blob/main/"
+
+          for path in glob.glob(".wiki-repo/*.md"):
+              text = open(path, encoding="utf-8").read()
+              # Rewrite relative logo/asset references to raw GitHub URLs
+              text = text.replace("../assets/", raw_assets)
+              # Rewrite links pointing outside docs/wiki (e.g. ../../README.md or ../architecture.md)
+              text = re.sub(r'\(\.\./\.\./([^)]+)\)', lambda m: f"({blob_root}{m.group(1)})", text)
+              text = re.sub(r'\(\.\./([^)]+)\)', lambda m: f"({blob_root}docs/{m.group(1)})", text)
+              # Rewrite intra-wiki links from ./Page-Name.md to Page-Name
+              text = re.sub(r'\(\./([A-Za-z0-9_-]+)\.md\)', r'(\1)', text)
+              open(path, "w", encoding="utf-8").write(text)
+          PY
+
+      - name: Commit and push wiki updates
+        working-directory: .wiki-repo
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+          git commit -m "docs(wiki): sync from main (${GITHUB_SHA::7})"
+          git push origin HEAD
