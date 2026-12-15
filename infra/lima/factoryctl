@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Fragua SH0-05 / SMA-162 — Ephemeral Lima/VZ Sandbox Controller
+# Operates exclusively under an isolated LIMA_HOME so host user Lima instances,
+# Docker Desktop, and UTM VMs are never touched.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEMPLATE_PATH="${FRAGUA_LIMA_TEMPLATE:-${SCRIPT_DIR}/factory.yaml}"
+INSTANCE_NAME="${FRAGUA_LIMA_INSTANCE:-fragua-sandbox}"
+DEFAULT_LIMA_HOME="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/fragua/lima"
+ISOLATED_LIMA_HOME="${FRAGUA_LIMA_HOME:-${DEFAULT_LIMA_HOME}}"
+
+die() {
+  echo "factoryctl: error: $*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+Usage: factoryctl <command> [args...]
+
+Commands:
+  validate                    Validate infra/lima/factory.yaml with limactl
+  create                      Create and start the isolated Fragua Lima/VZ instance
+  reset-ephemeral             Wipe /work inside the VM and restore factory-task ownership
+  exec-task -- <cmd> [args]   Execute a command inside /work via root-owned factory-run
+  stop                        Stop the Fragua Lima/VZ instance cleanly
+  status                      Show status of the isolated Fragua Lima/VZ instance
+  destroy                     Stop and delete the isolated Fragua Lima/VZ instance
+
+Environment overrides:
+  FRAGUA_LIMA_HOME      Isolated LIMA_HOME directory (never ~/.lima)
+  FRAGUA_LIMA_INSTANCE  Lima instance name (default: fragua-sandbox)
+  FRAGUA_LIMA_TEMPLATE  Path to factory.yaml (default: infra/lima/factory.yaml)
+  FRAGUA_WORKDIR        Guest working directory under /work (default: /work)
+  FRAGUA_TIMEOUT_SEC    Task timeout in seconds, 1..300 (default: 300)
+EOF
+}
+
+require_limactl() {
+  if ! command -v limactl >/dev/null 2>&1; then
+    die "limactl not found in PATH"
+  fi
+}
+
+validate_instance_name() {
+  if ! [[ "${INSTANCE_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$ ]]; then
+    die "invalid instance name: ${INSTANCE_NAME}"
+  fi
+}
+
+setup_isolated_lima_home() {
+  if [ -z "${ISOLATED_LIMA_HOME}" ]; then
+    die "FRAGUA_LIMA_HOME must not be empty"
+  fi
+
+  local normalized_home="${ISOLATED_LIMA_HOME%/}"
+  if [ -n "${HOME:-}" ]; then
+    local forbidden_default="${HOME%/}/.lima"
+    if [ "${normalized_home}" = "${forbidden_default}" ] || [ "${normalized_home}" = "${HOME%/}" ]; then
+      die "refusing to use shared host directory as LIMA_HOME: ${ISOLATED_LIMA_HOME}"
+    fi
+  fi
+
+  case "${normalized_home}" in
+    *"/.docker"*|*"/Docker"*|*"/UTM"*)
+      die "refusing to use Docker/UTM path as LIMA_HOME: ${ISOLATED_LIMA_HOME}"
+      ;;
+  esac
+
+  mkdir -p "${ISOLATED_LIMA_HOME}"
+  export LIMA_HOME="${ISOLATED_LIMA_HOME}"
+}
+
+cmd_validate() {
+  require_limactl
+  setup_isolated_lima_home
+  if [ ! -f "${TEMPLATE_PATH}" ]; then
+    die "template not found: ${TEMPLATE_PATH}"
+  fi
+  limactl validate --tty=false "${TEMPLATE_PATH}"
+}
+
+cmd_create() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+  if [ ! -f "${TEMPLATE_PATH}" ]; then
+    die "template not found: ${TEMPLATE_PATH}"
+  fi
+  limactl validate --tty=false "${TEMPLATE_PATH}"
+  limactl start --tty=false --name="${INSTANCE_NAME}" "${TEMPLATE_PATH}"
+}
+
+cmd_reset_ephemeral() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+  limactl shell --workdir / "${INSTANCE_NAME}" -- \
+    sudo /bin/bash -euo pipefail -c \
+      'find /work -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && install -d -o factory-task -g factory-task -m 0750 /work'
+}
+
+cmd_exec_task() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+
+  if [ "${1:-}" = "--" ]; then
+    shift
+  fi
+  if [ "$#" -lt 1 ]; then
+    die "exec-task requires a command after --"
+  fi
+
+  local workdir="${FRAGUA_WORKDIR:-/work}"
+  local timeout_sec="${FRAGUA_TIMEOUT_SEC:-300}"
+
+  case "${workdir}" in
+    /work|/work/*) ;;
+    *)
+      die "FRAGUA_WORKDIR must stay inside /work: ${workdir}"
+      ;;
+  esac
+
+  case "${workdir}" in
+    *"/.."|*"/.."/*|*"//"*)
+      die "FRAGUA_WORKDIR traversal is forbidden: ${workdir}"
+      ;;
+  esac
+
+  if ! [[ "${timeout_sec}" =~ ^[0-9]+$ ]] || [ "${timeout_sec}" -lt 1 ] || [ "${timeout_sec}" -gt 300 ]; then
+    die "FRAGUA_TIMEOUT_SEC must be between 1 and 300: ${timeout_sec}"
+  fi
+
+  limactl shell --workdir / "${INSTANCE_NAME}" -- \
+    sudo /usr/bin/env \
+      "FRAGUA_WORKDIR=${workdir}" \
+      "FRAGUA_TIMEOUT_SEC=${timeout_sec}" \
+      /usr/local/sbin/factory-run "$@"
+}
+
+cmd_stop() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+  limactl stop "${INSTANCE_NAME}"
+}
+
+cmd_status() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+  limactl list --json "${INSTANCE_NAME}"
+}
+
+cmd_destroy() {
+  require_limactl
+  validate_instance_name
+  setup_isolated_lima_home
+  limactl delete --force "${INSTANCE_NAME}"
+}
+
+main() {
+  if [ "$#" -lt 1 ]; then
+    usage >&2
+    exit 2
+  fi
+
+  local subcmd="$1"
+  shift
+
+  case "${subcmd}" in
+    validate)
+      cmd_validate "$@"
+      ;;
+    create)
+      cmd_create "$@"
+      ;;
+    reset-ephemeral)
+      cmd_reset_ephemeral "$@"
+      ;;
+    exec-task)
+      cmd_exec_task "$@"
+      ;;
+    stop)
+      cmd_stop "$@"
+      ;;
+    status)
+      cmd_status "$@"
+      ;;
+    destroy)
+      cmd_destroy "$@"
+      ;;
+    -h|--help|help)
+      usage
+      ;;
+    *)
+      echo "factoryctl: unknown command: ${subcmd}" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

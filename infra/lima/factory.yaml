@@ -1,0 +1,191 @@
+# Fragua SH0-05 / SMA-162 — Hardened Ephemeral Lima/VZ ARM64 Sandbox Template
+# Approved runtime decision: SMA-159 (Lima/VZ, ARM64, 4 vCPU, 6 GiB RAM, 40 GiB disk, concurrency=1).
+#
+# Security boundary invariants (verified statically by internal/sandbox/policy.go):
+#   - vmType: "vz", arch: "aarch64", cpus <= 4, memory <= 6GiB, disk <= 40GiB
+#   - mounts: [] (zero host mounts: no $HOME, no personal dirs, no Docker socket)
+#   - ssh.forwardAgent: false, ssh.loadDotSSHPubKeys: false, ssh.forwardX11: false
+#   - containerd.system: false, containerd.user: false (no container/docker daemons)
+#   - No deprecated top-level `rosetta` block (vmOpts.vz.rosetta explicitly disabled)
+#   - Pinned Ubuntu 24.04 LTS ARM64 cloud image URL + SHA256 digest
+#   - Unprivileged guest user `factory-task` (UID 2000, no sudo, writable /work only)
+#   - Root-owned `/usr/local/sbin/factory-run` via systemd-run (PrivateNetwork, AF_UNIX only,
+#     NoNewPrivileges, MemoryMax=4G, TasksMax=128, CPUQuota=300%, RuntimeMaxSec=300s)
+#   - Defense-in-depth nftables egress deny for UID 2000
+
+minimumLimaVersion: "2.0.0"
+
+vmType: "vz"
+os: "Linux"
+arch: "aarch64"
+
+cpus: 4
+memory: "6GiB"
+disk: "40GiB"
+
+# Pinned Ubuntu 24.04 LTS (Noble) ARM64 cloud image.
+# Refresh both URL and sha256 digest together from official Ubuntu SHA256SUMS
+# whenever Ubuntu rotates dated release snapshots.
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release-20260615/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+    digest: "sha256:cafa1a965b591b7c4184b484ffd8e625981a79d48f9b4ae8a4adf7b4c5ade927"
+
+# Zero host filesystem exposure: workspace transfer happens only via validated archive copy.
+mounts: []
+
+ssh:
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+  forwardX11: false
+  forwardX11Trusted: false
+
+# Disable container runtimes inside the sandbox VM (no Docker or containerd sockets).
+containerd:
+  system: false
+  user: false
+
+# Disable automatic guest-to-host port forwarding.
+portForwards:
+  - guestIP: "0.0.0.0"
+    proto: "any"
+    ignore: true
+
+# Prevent host proxy env propagation and nested virtualization.
+propagateProxyEnv: false
+nestedVirtualization: false
+
+vmOpts:
+  vz:
+    rosetta:
+      enabled: false
+      binfmt: false
+
+provision:
+  - mode: system
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # 1. Create unprivileged runtime user `factory-task` (UID/GID 2000, no sudo, locked password).
+      if ! getent group factory-task >/dev/null 2>&1; then
+        groupadd --gid 2000 factory-task
+      fi
+      if ! id -u factory-task >/dev/null 2>&1; then
+        useradd \
+          --uid 2000 \
+          --gid 2000 \
+          --home-dir /work \
+          --no-create-home \
+          --shell /bin/bash \
+          factory-task
+        passwd -l factory-task >/dev/null 2>&1 || true
+      fi
+
+      # Ensure factory-task has zero sudoers rules.
+      rm -f /etc/sudoers.d/factory-task
+
+      # 2. Prepare /work as the sole writable directory for task execution.
+      install -d -o factory-task -g factory-task -m 0750 /work
+
+      # 3. Install root-owned /usr/local/sbin/factory-run launcher with strict systemd-run sandboxing.
+      cat <<'EOF' >/usr/local/sbin/factory-run
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [ "$#" -lt 1 ]; then
+        echo "usage: factory-run <command> [args...]" >&2
+        exit 64
+      fi
+
+      WORKDIR="${FRAGUA_WORKDIR:-/work}"
+      TIMEOUT_SEC="${FRAGUA_TIMEOUT_SEC:-300}"
+
+      case "${WORKDIR}" in
+        /work|/work/*) ;;
+        *)
+          echo "factory-run: workdir must stay inside /work" >&2
+          exit 65
+          ;;
+      esac
+
+      case "${WORKDIR}" in
+        *"/.."|*"/.."/*|*"//"*)
+          echo "factory-run: workdir path traversal is forbidden" >&2
+          exit 65
+          ;;
+      esac
+
+      if ! [[ "${TIMEOUT_SEC}" =~ ^[0-9]+$ ]] || [ "${TIMEOUT_SEC}" -lt 1 ] || [ "${TIMEOUT_SEC}" -gt 300 ]; then
+        echo "factory-run: timeout must be between 1 and 300 seconds" >&2
+        exit 65
+      fi
+
+      exec systemd-run \
+        --wait \
+        --pipe \
+        --collect \
+        --quiet \
+        --uid=factory-task \
+        --gid=factory-task \
+        --working-directory="${WORKDIR}" \
+        -p NoNewPrivileges=yes \
+        -p PrivateNetwork=yes \
+        -p RestrictAddressFamilies=AF_UNIX \
+        -p MemoryMax=4G \
+        -p TasksMax=128 \
+        -p CPUQuota=300% \
+        -p RuntimeMaxSec="${TIMEOUT_SEC}s" \
+        -p ProtectSystem=strict \
+        -p ReadWritePaths=/work \
+        -p ProtectHome=yes \
+        -p PrivateTmp=yes \
+        -p CapabilityBoundingSet= \
+        -p AmbientCapabilities= \
+        -- /usr/bin/env -i \
+          PATH=/usr/local/bin:/usr/bin:/bin \
+          HOME=/work \
+          LANG=C.UTF-8 \
+          LC_ALL=C.UTF-8 \
+          "$@"
+      EOF
+      chown root:root /usr/local/sbin/factory-run
+      chmod 0755 /usr/local/sbin/factory-run
+
+      # 4. Install defense-in-depth nftables egress deny for UID 2000 (factory-task).
+      if ! command -v nft >/dev/null 2>&1; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends nftables
+      fi
+
+      cat <<'EOF' >/etc/nftables.d-fragua-sandbox.nft
+      table inet fragua_sandbox {
+        chain output {
+          type filter hook output priority 0; policy accept;
+          meta skuid 2000 counter drop
+        }
+      }
+      EOF
+      chmod 0644 /etc/nftables.d-fragua-sandbox.nft
+
+      if [ -f /etc/nftables.conf ] && ! grep -q 'nftables.d-fragua-sandbox.nft' /etc/nftables.conf; then
+        echo 'include "/etc/nftables.d-fragua-sandbox.nft"' >> /etc/nftables.conf
+      fi
+
+      nft delete table inet fragua_sandbox >/dev/null 2>&1 || true
+      nft -f /etc/nftables.d-fragua-sandbox.nft
+      systemctl enable nftables >/dev/null 2>&1 || true
+
+probes:
+  - mode: readiness
+    description: "factory-task user, /work directory, factory-run launcher, and nftables egress policy"
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      test "$(id -u factory-task)" -eq 2000
+      test -d /work
+      test -x /usr/local/sbin/factory-run
+      sudo nft list table inet fragua_sandbox >/dev/null
+    hint: |
+      Check cloud-init provisioning output in /var/log/cloud-init-output.log inside the VM.
