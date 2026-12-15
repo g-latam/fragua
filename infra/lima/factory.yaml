@@ -109,6 +109,13 @@ provision:
           ;;
       esac
 
+      case "${WORKDIR}" in
+        *"/.."|*"/.."/*|*"//"*)
+          echo "factory-run: workdir path traversal is forbidden" >&2
+          exit 65
+          ;;
+      esac
+
       if ! [[ "${TIMEOUT_SEC}" =~ ^[0-9]+$ ]] || [ "${TIMEOUT_SEC}" -lt 1 ] || [ "${TIMEOUT_SEC}" -gt 300 ]; then
         echo "factory-run: timeout must be between 1 and 300 seconds" >&2
         exit 65
@@ -156,7 +163,7 @@ provision:
       table inet fragua_sandbox {
         chain output {
           type filter hook output priority 0; policy accept;
-          meta skuid 2000 oifname != "lo" counter drop
+          meta skuid 2000 counter drop
         }
       }
       EOF

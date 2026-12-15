@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATE_PATH="${FRAGUA_LIMA_TEMPLATE:-${SCRIPT_DIR}/factory.yaml}"
 INSTANCE_NAME="${FRAGUA_LIMA_INSTANCE:-fragua-sandbox}"
-DEFAULT_LIMA_HOME="${XDG_STATE_HOME:-${HOME}/.local/state}/fragua/lima"
+DEFAULT_LIMA_HOME="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/fragua/lima"
 ISOLATED_LIMA_HOME="${FRAGUA_LIMA_HOME:-${DEFAULT_LIMA_HOME}}"
 
 die() {
@@ -56,9 +56,11 @@ setup_isolated_lima_home() {
   fi
 
   local normalized_home="${ISOLATED_LIMA_HOME%/}"
-  local forbidden_default="${HOME%/}/.lima"
-  if [ "${normalized_home}" = "${forbidden_default}" ] || [ "${normalized_home}" = "${HOME%/}" ]; then
-    die "refusing to use shared host directory as LIMA_HOME: ${ISOLATED_LIMA_HOME}"
+  if [ -n "${HOME:-}" ]; then
+    local forbidden_default="${HOME%/}/.lima"
+    if [ "${normalized_home}" = "${forbidden_default}" ] || [ "${normalized_home}" = "${HOME%/}" ]; then
+      die "refusing to use shared host directory as LIMA_HOME: ${ISOLATED_LIMA_HOME}"
+    fi
   fi
 
   case "${normalized_home}" in
@@ -119,6 +121,12 @@ cmd_exec_task() {
     /work|/work/*) ;;
     *)
       die "FRAGUA_WORKDIR must stay inside /work: ${workdir}"
+      ;;
+  esac
+
+  case "${workdir}" in
+    *"/.."|*"/.."/*|*"//"*)
+      die "FRAGUA_WORKDIR traversal is forbidden: ${workdir}"
       ;;
   esac
 

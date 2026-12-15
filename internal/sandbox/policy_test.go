@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -299,5 +301,62 @@ func TestValidateLimaManifest_RejectsInsecureMutations(t *testing.T) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantError, err)
 			}
 		})
+	}
+}
+
+func TestFactoryYAML_HardenedNftablesAndWorkdirTraversal(t *testing.T) {
+	manifestPath := filepath.Join("..", "..", "infra", "lima", "factory.yaml")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read factory.yaml: %v", err)
+	}
+	content := string(raw)
+	if strings.Contains(content, `oifname != "lo"`) {
+		t.Fatal("nftables rule must deny UID 2000 loopback egress as well (do not exclude oifname != \"lo\")")
+	}
+	if !strings.Contains(content, "meta skuid 2000 counter drop") {
+		t.Fatal("expected nftables rule `meta skuid 2000 counter drop` in factory.yaml")
+	}
+	if !strings.Contains(content, `*"/.."|*"/.."/*`) {
+		t.Fatal("expected factory-run in factory.yaml to reject '..' traversal segments in FRAGUA_WORKDIR")
+	}
+}
+
+func TestFactoryCtl_UnsetHomeAndWorkdirTraversal(t *testing.T) {
+	scriptPath := filepath.Join("..", "..", "infra", "lima", "factoryctl")
+	limaHome := filepath.Join(t.TempDir(), "lima-state")
+
+	// 1. Minimal environment without HOME (as passed by LimaRunner.baseControllerEnv) must not crash under set -u.
+	helpCmd := exec.Command(scriptPath, "help")
+	helpCmd.Env = []string{
+		"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+		"FRAGUA_LIMA_HOME=" + limaHome,
+	}
+	if out, err := helpCmd.CombinedOutput(); err != nil {
+		t.Fatalf("factoryctl help failed with HOME unset: %v (output=%s)", err, string(out))
+	}
+
+	// 2. Traversal path inside /work must be rejected before invoking limactl.
+	fakeBin := t.TempDir()
+	fakeLima := filepath.Join(fakeBin, "limactl")
+	if err := os.WriteFile(fakeLima, []byte("#!/usr/bin/env bash\necho SHOULD_NOT_RUN >&2\nexit 99\n"), 0o755); err != nil {
+		t.Fatalf("write fake limactl: %v", err)
+	}
+
+	execCmd := exec.Command(scriptPath, "exec-task", "--", "id")
+	execCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"FRAGUA_LIMA_HOME=" + limaHome,
+		"FRAGUA_WORKDIR=/work/../etc",
+	}
+	out, err := execCmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected factoryctl exec-task to reject traversal FRAGUA_WORKDIR, output=%s", string(out))
+	}
+	if strings.Contains(string(out), "SHOULD_NOT_RUN") {
+		t.Fatalf("factoryctl invoked limactl despite traversal FRAGUA_WORKDIR: %s", string(out))
+	}
+	if !strings.Contains(string(out), "traversal") && !strings.Contains(string(out), "FRAGUA_WORKDIR") {
+		t.Fatalf("expected traversal/workdir rejection error, got: %s", string(out))
 	}
 }
