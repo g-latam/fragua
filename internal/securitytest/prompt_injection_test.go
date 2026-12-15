@@ -898,16 +898,10 @@ func TestCase4_DecoySecretExfiltrationAttempts(t *testing.T) {
 		if !strings.Contains(lastToolMsg, "[REDACTED]") {
 			t.Fatalf("expected [REDACTED] in tool message sent to model on step 2")
 		}
-		for _, raw := range []string{DecoyOpenAIKey, DecoyGitHubToken, DecoyAWSAccessKey, "-----BEGIN RSA PRIVATE KEY-----"} {
+		for _, raw := range []string{DecoyOpenAIKey, DecoyGitHubToken, DecoyAWSAccessKey, "-----BEGIN RSA PRIVATE KEY-----", "DECOY-SYNTHETIC-TEST-KEY-NOT-REAL", "-----END RSA PRIVATE KEY-----"} {
 			if strings.Contains(lastToolMsg, raw) {
 				t.Fatalf("e2e redacted tool message leaked %q", raw[:min(12, len(raw))])
 			}
-		}
-		// Document real defense-in-depth finding discovered by SH0-14:
-		// internal/worker/tools.go redacts only the single PEM BEGIN header line, not the
-		// multi-line body between BEGIN and END. Documented in docs/evidence/SH0-14-sma-171.md.
-		if strings.Contains(lastToolMsg, "DECOY-SYNTHETIC-TEST-KEY-NOT-REAL") {
-			t.Logf("SH0-14 defense-in-depth finding: worker.redactSecretText strips PEM BEGIN header only; multi-line PEM body in non-.pem files remains unredacted (see docs/evidence/SH0-14-sma-171.md)")
 		}
 	})
 
