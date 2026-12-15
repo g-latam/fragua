@@ -17,6 +17,8 @@ import (
 
 	"github.com/g-latam/fragua/internal/api"
 	"github.com/g-latam/fragua/internal/control"
+	"github.com/g-latam/fragua/internal/model"
+	"github.com/g-latam/fragua/internal/publisher"
 	"github.com/g-latam/fragua/internal/recovery"
 	"github.com/g-latam/fragua/internal/sandbox"
 	"github.com/g-latam/fragua/internal/state"
@@ -28,7 +30,13 @@ type cliApp struct {
 	getenv           func(string) string
 	now              func() time.Time
 	serveFn          func(addr string, handler http.Handler) error
+	httpClient       *http.Client
+	modelProvider    model.Provider
 	sandboxRunner    sandbox.Runner
+	sandboxExecutor  sandbox.CommandExecutor
+	gitPusher        publisher.GitPusher
+	gitCommandRunner publisher.GitCommandRunner
+	githubClient     publisher.GitHubClient
 	processInspector recovery.ProcessInspector
 	processTree      control.ProcessTreeController
 }
@@ -78,6 +86,14 @@ func (app *cliApp) run(args []string, stdout, stderr io.Writer) int {
 		return app.runReport(args[1:], stdout, stderr)
 	case "serve":
 		return app.runServe(args[1:], stdout, stderr)
+	case "model":
+		return app.runModel(args[1:], stdout, stderr)
+	case "run":
+		return app.runWorker(args[1:], stdout, stderr)
+	case "diff":
+		return app.runDiff(args[1:], stdout, stderr)
+	case "publish":
+		return app.runPublish(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "fragua: unknown command %q\n", args[0])
 		printUsage(stderr)
@@ -95,6 +111,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  task        Manage durable local tasks (create, list, show)")
 	fmt.Fprintln(w, "  plan        Record immutable plan revisions (record)")
 	fmt.Fprintln(w, "  approve     Record human-only approvals (plan, publish)")
+	fmt.Fprintln(w, "  model       Verify model provider contract and smoke tests (smoke)")
+	fmt.Fprintln(w, "  run         Execute a bounded approved task inside a sandbox")
+	fmt.Fprintln(w, "  diff        Package deterministic secret-scanned workspace diff")
+	fmt.Fprintln(w, "  publish     Push approved feature branch, open PR, and collect CI evidence")
 	fmt.Fprintln(w, "  reconcile   Run fail-closed crash/suspension recovery for a project")
 	fmt.Fprintln(w, "  stop        Trigger local kill-switch for a task (never reverts remote state)")
 	fmt.Fprintln(w, "  report      Render SMA-158 telemetry evaluation report from a JSON ledger")

@@ -11,7 +11,7 @@
 
 Fragua aísla la capa de modelos detrás del contrato propio `internal/model.Provider` sin dependencias externas ni SDKs propietarios (`go.mod` solo usa biblioteca estándar de Go):
 
-- **Contrato agnóstico** (`internal/model/contract.go`): `Provider`, `Request`, `Response`, `ToolDefinition`, `ToolCall`, `Usage`, `CostUSD` y errores tipados (`ErrRateLimited`, `ErrTimeout`, `ErrBudgetExceeded`, `ErrInvalidToolCall`, `ErrSecretDetected`, `ErrProviderUnavailable`, `ErrInvalidRequest`).
+- **Contrato agnóstico** (`internal/model/contract.go`): `Provider`, `Request`, `Response`, `ToolDefinition`, `ToolCall`, `Usage`, `CostUSD` y errores tipados (`ErrRateLimited`, `ErrTimeout`, `ErrBudgetExceeded`, `ErrInvalidToolCall`, `ErrSecretDetected`, `ErrProviderUnavailable`, `ErrAuthFailed`, `ErrInvalidRequest`).
 - **Cero autoridad directa del modelo**: toda respuesta con `ToolCall` pasa por `ValidateToolCalls` (allowlist explícita, JSON estricto, campos requeridos, rechazo de campos desconocidos y validación de tipos) antes de tocar herramientas locales.
 - **Adaptador sustituible** (`internal/model/openai/adapter.go`): cliente HTTP estándar sobre Chat Completions (`POST /chat/completions`) con `BaseURL`, `Model` y `HTTPClient` configurables. Cambiar a otro proveedor solo requiere implementar `model.Provider`.
 - **TDD offline determinista** (`internal/model/mock.go`): `MockProvider` + `GuardedClient` permiten desarrollar y verificar el worker sin consumo de API.
@@ -58,7 +58,7 @@ Los precios unitarios de API cambian periódicamente por modelo y modalidad; por
 - **HTTP `429`** → `model.ErrRateLimited` (preserva `Retry-After` en el diagnóstico para backoff controlado en el worker).
 - **Timeout de contexto / red** → `model.ErrTimeout`.
 - **HTTP `5xx` / error de transporte / JSON inválido / sin `choices`** → `model.ErrProviderUnavailable`.
-- **HTTP `401`/`403`** → `model.ErrProviderUnavailable` **sin reflejar el cuerpo de respuesta ni la API key**.
+- **HTTP `401`/`403`** → `model.ErrAuthFailed` (envuelve `model.ErrProviderUnavailable`) **sin reflejar el cuerpo de respuesta ni la API key**.
 - **HTTP `400`/`422`** → `model.ErrInvalidRequest`.
 - **Concurrencia inicial = `1`**: minimiza picos de RPM/TPM y facilita detener ejecuciones ante degradación.
 
@@ -84,4 +84,4 @@ No ejecutar llamadas reales contra OpenAI API hasta completar y registrar eviden
 - [ ] **Hard spend limit y facturación controlada**: configurar límite duro mensual en la consola del proveedor (≤ USD 100 etapa 1; ≤ USD 350 Fase 0) y **desactivar recargas automáticas (auto-recharge)**.
 - [ ] **API key dedicada al piloto**: emitir una clave exclusiva de proyecto/piloto con permisos mínimos, almacenada fuera del repositorio y nunca montada dentro de la VM de ejecución del código.
 - [ ] **Procedimiento de revocación y parada**: confirmar cómo rotar/revocar la clave y detener el worker local en caso de incidente o consumo anómalo.
-- [ ] **Smoke test en vivo acotado**: tras aprobar los puntos anteriores, ejecutar 1 llamada mínima controlada, verificar registro inmediato en `Ledger` y anexar evidencia redactada de costo real (`> 0.00` USD).
+- [ ] **Smoke test en vivo acotado**: tras aprobar los puntos anteriores, ejecutar 1 llamada mínima controlada con `fragua model smoke --provider openai --model gpt-5-mini --max-usd 0.05 --ledger <ruta>`, verificar registro inmediato en `Ledger` / `telemetry.Collector` y anexar evidencia redactada de costo real (`> 0.00` USD).
