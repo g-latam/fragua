@@ -227,7 +227,7 @@ func (c *HTTPGitHubClient) GetCommitChecks(ctx context.Context, owner, repo, sha
 		return CommitChecks{}, err
 	}
 
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs",
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs?per_page=100",
 		c.baseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha))
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

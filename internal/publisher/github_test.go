@@ -244,10 +244,11 @@ func TestHTTPGitHubClientCreatePullRequestRejectsProtectedHead(t *testing.T) {
 func TestHTTPGitHubClientGetCommitChecksSuccess(t *testing.T) {
 	const targetSHA = "0123456789abcdef0123456789abcdef01234567"
 
-	var capturedMethod, capturedPath string
+	var capturedMethod, capturedPath, capturedPerPage string
 	srv := newOfflineGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		capturedMethod = r.Method
 		capturedPath = r.URL.Path
+		capturedPerPage = r.URL.Query().Get("per_page")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"total_count": 2,
@@ -292,6 +293,9 @@ func TestHTTPGitHubClientGetCommitChecksSuccess(t *testing.T) {
 	wantPath := "/repos/g-latam/fragua/commits/" + targetSHA + "/check-runs"
 	if capturedPath != wantPath {
 		t.Errorf("path = %q, want %q", capturedPath, wantPath)
+	}
+	if capturedPerPage != "100" {
+		t.Errorf("query per_page = %q, want %q", capturedPerPage, "100")
 	}
 	if checks.TotalCount != 2 || len(checks.CheckRuns) != 2 || checks.HeadSHA != targetSHA {
 		t.Fatalf("unexpected checks: %+v", checks)
