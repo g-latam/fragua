@@ -218,7 +218,12 @@ func TestHTTPGitHubClientCreatePullRequestRejectsProtectedHead(t *testing.T) {
 		t.Fatalf("NewHTTPGitHubClient() error: %v", err)
 	}
 
-	protected := []string{"main", "master", "MAIN", "refs/heads/main", "refs/heads/master", "refs/heads/MAIN"}
+	protected := []string{
+		"main", "master", "MAIN",
+		"refs/heads/main", "refs/heads/master", "refs/heads/MAIN",
+		"release/v1.0", "release/2026-12", "RELEASE/hotfix",
+		"refs/heads/release/v1.0", "refs/heads/RELEASE/v2",
+	}
 	for _, head := range protected {
 		_, err := client.CreatePullRequest(context.Background(), CreatePRRequest{
 			Owner: "g-latam",

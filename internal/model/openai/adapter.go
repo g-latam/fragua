@@ -185,7 +185,7 @@ func mapHTTPStatusError(status int, headers http.Header, body []byte) error {
 
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		// Never echo response body on auth errors to prevent credential reflection.
-		return fmt.Errorf("%w: openai authentication/authorization rejected (HTTP %d)", model.ErrProviderUnavailable, status)
+		return fmt.Errorf("%w: %w: openai authentication/authorization rejected (HTTP %d)", model.ErrAuthFailed, model.ErrProviderUnavailable, status)
 
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
 		msg := extractAPIErrorMessage(body)

@@ -54,14 +54,26 @@ func WithActor(actor string) PublisherOption {
 	}
 }
 
+// WithAllowedRepos restricts publication and CI queries strictly to the allowlisted
+// "owner/repo" targets (case-insensitive). Passing an empty list denies all repositories.
+func WithAllowedRepos(repos ...string) PublisherOption {
+	return func(p *Publisher) {
+		p.enforceAllowedRepos = true
+		p.rawAllowedRepos = append([]string(nil), repos...)
+	}
+}
+
 // Publisher coordinates authorized pull-request publication and independent CI evidence
 // collection strictly outside the agent prompt and sandbox boundary.
 type Publisher struct {
-	store  *state.FileStore
-	pusher GitPusher
-	github GitHubClient
-	clock  func() time.Time
-	actor  string
+	store               *state.FileStore
+	pusher              GitPusher
+	github              GitHubClient
+	clock               func() time.Time
+	actor               string
+	enforceAllowedRepos bool
+	rawAllowedRepos     []string
+	allowedRepos        map[string]struct{}
 }
 
 // NewPublisher constructs a Publisher backed by durable state, a GitPusher, and a GitHubClient.
@@ -88,7 +100,28 @@ func NewPublisher(store *state.FileStore, pusher GitPusher, github GitHubClient,
 			opt(p)
 		}
 	}
+	if p.enforceAllowedRepos {
+		p.allowedRepos = make(map[string]struct{}, len(p.rawAllowedRepos))
+		for _, raw := range p.rawAllowedRepos {
+			owner, repo, err := ParseTargetRepo(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%w: invalid allowed repo %q: %v", ErrInvalidRequest, raw, err)
+			}
+			p.allowedRepos[strings.ToLower(owner+"/"+repo)] = struct{}{}
+		}
+	}
 	return p, nil
+}
+
+func (p *Publisher) checkRepoAuthorized(owner, repo string) error {
+	if !p.enforceAllowedRepos {
+		return nil
+	}
+	key := strings.ToLower(owner + "/" + repo)
+	if _, ok := p.allowedRepos[key]; !ok {
+		return fmt.Errorf("%w: %s/%s is not in authorized repository allowlist", ErrUnauthorizedRepo, owner, repo)
+	}
+	return nil
 }
 
 // PublishRequest carries the inputs required to push an approved feature branch and open a PR.
@@ -161,6 +194,9 @@ func (p *Publisher) PublishAuthorizedPR(ctx context.Context, req PublishRequest)
 
 	owner, repo, err := ParseTargetRepo(req.TargetRepo)
 	if err != nil {
+		return PublishResult{}, err
+	}
+	if err := p.checkRepoAuthorized(owner, repo); err != nil {
 		return PublishResult{}, err
 	}
 	if err := ValidateNonProtectedHeadBranch(req.HeadBranch); err != nil {
@@ -322,6 +358,9 @@ func (p *Publisher) CollectCIEvidence(ctx context.Context, req CollectCIRequest)
 	}
 	owner, repo, err := ParseTargetRepo(req.TargetRepo)
 	if err != nil {
+		return CIEvidence{}, err
+	}
+	if err := p.checkRepoAuthorized(owner, repo); err != nil {
 		return CIEvidence{}, err
 	}
 	if err := ValidateCommitSHA(req.HeadSHA); err != nil {

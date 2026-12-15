@@ -31,6 +31,9 @@ type Config struct {
 	Budget      RunBudget
 	ToolConfig  ToolConfig
 	Clock       func() time.Time
+	// StopGuard, when set (e.g., control.StopController.GuardStep), is checked before
+	// starting an attempt, before every model step, and before every tool execution.
+	StopGuard func(state.ProjectID, state.TaskID) error
 }
 
 // RunRequest specifies a single task execution run for Worker.Run.
@@ -177,7 +180,14 @@ func (w *Worker) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 		return RunResult{}, err
 	}
 	if !approved {
-		return RunResult{}, fmt.Errorf("%w: task %s/%s lacks valid human plan approval", ErrPlanNotApproved, req.ProjectID, req.TaskID)
+		return RunResult{}, fmt.Errorf("%w: %w: task %s/%s lacks valid human plan approval", ErrPlanNotApproved, state.ErrApprovalRequired, req.ProjectID, req.TaskID)
+	}
+
+	// 2b. Fail closed if a durable stop latch is already active for this task.
+	if w.cfg.StopGuard != nil {
+		if stopErr := w.cfg.StopGuard(req.ProjectID, req.TaskID); stopErr != nil {
+			return RunResult{}, stopErr
+		}
 	}
 
 	// 3. Start durable attempt and prepare ephemeral sandbox.
@@ -270,6 +280,13 @@ func (w *Worker) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	})
 
 	for step := 1; ; step++ {
+		if w.cfg.StopGuard != nil {
+			if stopErr := w.cfg.StopGuard(req.ProjectID, req.TaskID); stopErr != nil {
+				_ = finishAttempt(state.ExecutionStopped, "stopped before step: "+stopErr.Error(), false)
+				result.Messages = messages
+				return result, stopErr
+			}
+		}
 		if err := checkWallTime(); err != nil {
 			_ = finishAttempt(state.ExecutionFailed, err.Error(), false)
 			result.Messages = messages
@@ -365,6 +382,13 @@ func (w *Worker) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 
 		// Execute tool calls sequentially with durable intent logging before side effects.
 		for tcIdx, tc := range resp.ToolCalls {
+			if w.cfg.StopGuard != nil {
+				if stopErr := w.cfg.StopGuard(req.ProjectID, req.TaskID); stopErr != nil {
+					_ = finishAttempt(state.ExecutionStopped, "stopped before tool call: "+stopErr.Error(), false)
+					result.Messages = messages
+					return result, stopErr
+				}
+			}
 			if err := checkWallTime(); err != nil {
 				_ = finishAttempt(state.ExecutionFailed, err.Error(), false)
 				result.Messages = messages

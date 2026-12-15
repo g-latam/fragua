@@ -417,8 +417,10 @@ func (r *LimaRunner) Cleanup(ctx context.Context, taskID string) error {
 }
 
 func (r *LimaRunner) baseControllerEnv(workdir string, timeoutSec int) ([]string, error) {
+	controllerHome := filepath.Join(r.cfg.LimaHome, "_fragua_home")
 	env := []string{
 		"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+		"HOME=" + controllerHome,
 		"FRAGUA_LIMA_HOME=" + r.cfg.LimaHome,
 		"FRAGUA_LIMA_INSTANCE=" + r.cfg.InstanceName,
 		"FRAGUA_LIMA_TEMPLATE=" + r.cfg.ManifestPath,

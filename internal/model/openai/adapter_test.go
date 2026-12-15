@@ -331,10 +331,16 @@ func TestAdapterErrorMapping(t *testing.T) {
 			wantErr:    model.ErrInvalidRequest,
 		},
 		{
-			name:       "HTTP 401 maps to ErrProviderUnavailable without leaking key",
+			name:       "HTTP 401 maps to ErrAuthFailed and ErrProviderUnavailable without leaking key",
 			statusCode: http.StatusUnauthorized,
 			body:       `{"error":{"message":"incorrect key ` + secretKey + `"}}`,
-			wantErr:    model.ErrProviderUnavailable,
+			wantErr:    model.ErrAuthFailed,
+		},
+		{
+			name:       "HTTP 403 maps to ErrAuthFailed without leaking key",
+			statusCode: http.StatusForbidden,
+			body:       `{"error":{"message":"revoked key ` + secretKey + `"}}`,
+			wantErr:    model.ErrAuthFailed,
 		},
 		{
 			name:       "HTTP 200 with malformed JSON maps to ErrProviderUnavailable",
