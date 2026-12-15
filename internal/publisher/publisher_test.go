@@ -1045,3 +1045,70 @@ func TestPublishAuthorizedPRBlocksBlindRetryWhileUncertainOpUnresolved(t *testin
 		t.Fatalf("unexpected post-resolution result: res=%+v pusher=%d github=%d", res, len(pusher.calls), len(gh.prCalls))
 	}
 }
+
+func TestPublisherAllowedReposFailClosed(t *testing.T) {
+	fx := setupApprovedTaskFixture(t, true)
+	pusher := &stubGitPusher{}
+	gh := &stubGitHubClient{}
+
+	if _, err := NewPublisher(fx.store, pusher, gh, WithAllowedRepos("not-a-valid-repo")); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("NewPublisher(invalid allowlist) err = %v, want ErrInvalidRequest", err)
+	}
+
+	pub, err := NewPublisher(fx.store, pusher, gh, WithAllowedRepos("g-latam/fragua"))
+	if err != nil {
+		t.Fatalf("NewPublisher(): %v", err)
+	}
+
+	_, err = pub.PublishAuthorizedPR(context.Background(), PublishRequest{
+		ProjectID:   fx.projectID,
+		TaskID:      fx.taskID,
+		AttemptID:   fx.attemptID,
+		TargetRepo:  "other-org/unauthorized-repo",
+		HeadBranch:  "feat/authorized-branch",
+		BaseBranch:  "main",
+		Title:       "fix: unauthorized repo attempt",
+		DiffSHA:     fx.diffSHA,
+		HeadSHA:     fx.headSHA,
+		DiffPayload: fx.diffPkg.Patch,
+	})
+	if !errors.Is(err, ErrUnauthorizedRepo) {
+		t.Fatalf("PublishAuthorizedPR(unauthorized repo) err = %v, want ErrUnauthorizedRepo", err)
+	}
+	if len(pusher.calls) != 0 || len(gh.prCalls) != 0 {
+		t.Fatalf("unauthorized repo triggered side effects: pusher=%d github=%d", len(pusher.calls), len(gh.prCalls))
+	}
+
+	_, err = pub.CollectCIEvidence(context.Background(), CollectCIRequest{
+		ProjectID:  fx.projectID,
+		TaskID:     fx.taskID,
+		TargetRepo: "other-org/unauthorized-repo",
+		HeadSHA:    fx.headSHA,
+	})
+	if !errors.Is(err, ErrUnauthorizedRepo) {
+		t.Fatalf("CollectCIEvidence(unauthorized repo) err = %v, want ErrUnauthorizedRepo", err)
+	}
+	if len(gh.checkCalls) != 0 {
+		t.Fatalf("unauthorized repo triggered GitHub checks call: %d", len(gh.checkCalls))
+	}
+
+	// Authorized repo succeeds (case-insensitive match).
+	res, err := pub.PublishAuthorizedPR(context.Background(), PublishRequest{
+		ProjectID:   fx.projectID,
+		TaskID:      fx.taskID,
+		AttemptID:   fx.attemptID,
+		TargetRepo:  "G-Latam/Fragua",
+		HeadBranch:  "feat/authorized-branch",
+		BaseBranch:  "main",
+		Title:       "fix: authorized repo",
+		DiffSHA:     fx.diffSHA,
+		HeadSHA:     fx.headSHA,
+		DiffPayload: fx.diffPkg.Patch,
+	})
+	if err != nil {
+		t.Fatalf("PublishAuthorizedPR(authorized repo) unexpected error: %v", err)
+	}
+	if res.PR.Number != 1 {
+		t.Fatalf("unexpected PR ref: %+v", res.PR)
+	}
+}

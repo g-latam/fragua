@@ -14,6 +14,7 @@ func TestSentinelErrorsAreDistinct(t *testing.T) {
 		ErrInvalidToolCall,
 		ErrSecretDetected,
 		ErrProviderUnavailable,
+		ErrAuthFailed,
 		ErrInvalidRequest,
 	}
 

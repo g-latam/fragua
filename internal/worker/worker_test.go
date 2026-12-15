@@ -1084,3 +1084,53 @@ func TestWorkerPropagatesGuardedClientSecretBlock(t *testing.T) {
 		t.Errorf("lease must be released after secret block")
 	}
 }
+
+func TestWorkerStopGuardBlocksStartAndMidRun(t *testing.T) {
+	store, err := state.NewFileStore(t.TempDir(), state.WithProjectConcurrencyOne(true))
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	ws := t.TempDir()
+	projectID := state.ProjectID("proj-stopguard")
+	taskID := state.TaskID("task-stopguard-1")
+	setupApprovedTask(t, store, projectID, taskID)
+
+	sentinelStopped := errors.New("test: task stopped")
+	provider := model.NewMockProvider("mock", model.MockStep{
+		Response: model.Response{Content: "unreachable", FinishReason: model.FinishStop},
+	})
+	runner := &mockSandboxRunner{}
+
+	w, err := New(Config{
+		Owner:       "worker-stopguard",
+		Store:       store,
+		Sandbox:     runner,
+		ModelClient: newTestGuardedClient(t, provider),
+		StopGuard: func(state.ProjectID, state.TaskID) error {
+			return sentinelStopped
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	_, err = w.Run(context.Background(), RunRequest{
+		ProjectID:     projectID,
+		TaskID:        taskID,
+		WorkspaceRoot: ws,
+		Model:         testModelName,
+		Prompt:        "Should be blocked by StopGuard before start",
+	})
+	if !errors.Is(err, sentinelStopped) {
+		t.Fatalf("err = %v, want sentinelStopped", err)
+	}
+	if provider.CallCount() != 0 {
+		t.Fatalf("provider calls = %d, want 0", provider.CallCount())
+	}
+	if runner.PrepareCount() != 0 {
+		t.Fatalf("PrepareCount = %d, want 0", runner.PrepareCount())
+	}
+	if active, _ := store.IsLeaseActive(projectID, taskID); active {
+		t.Fatalf("lease must be released when StopGuard blocks start")
+	}
+}

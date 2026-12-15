@@ -30,6 +30,7 @@ const (
 var (
 	ErrInvalidRequest           = errors.New("publisher: invalid request")
 	ErrProtectedBranchForbidden = errors.New("publisher: protected branch is forbidden as head/push target")
+	ErrUnauthorizedRepo         = errors.New("publisher: target repository is not authorized")
 	ErrGitHubAuth               = errors.New("publisher: github authentication or authorization rejected")
 	ErrGitHubRateLimited        = errors.New("publisher: github rate limit exceeded")
 	ErrGitHubUnavailable        = errors.New("publisher: github API unavailable or returned invalid response")
@@ -386,8 +387,8 @@ func validateRepoSegment(field, value string) error {
 	return nil
 }
 
-// ValidateNonProtectedHeadBranch validates branch and rejects protected default branches
-// (main, master, refs/heads/main, refs/heads/master) with ErrProtectedBranchForbidden.
+// ValidateNonProtectedHeadBranch validates branch and rejects protected branches
+// (main, master, release/*, and their refs/heads/* forms) with ErrProtectedBranchForbidden.
 func ValidateNonProtectedHeadBranch(branch string) error {
 	if err := ValidateBranchName(branch); err != nil {
 		return err
@@ -423,8 +424,11 @@ func ValidateBranchName(branch string) error {
 
 func isProtectedBranch(branch string) bool {
 	lower := strings.ToLower(strings.TrimSpace(branch))
-	switch lower {
-	case "main", "master", "refs/heads/main", "refs/heads/master":
+	short := strings.TrimPrefix(lower, "refs/heads/")
+	switch {
+	case short == "main", short == "master":
+		return true
+	case strings.HasPrefix(short, "release/"):
 		return true
 	default:
 		return false

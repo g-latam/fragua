@@ -17,6 +17,7 @@ var (
 	ErrInvalidToolCall     = errors.New("model: invalid tool call")
 	ErrSecretDetected      = errors.New("model: secret detected in outbound request")
 	ErrProviderUnavailable = errors.New("model: provider unavailable")
+	ErrAuthFailed          = errors.New("model: authentication or authorization failed")
 	ErrInvalidRequest      = errors.New("model: invalid request")
 )
 
