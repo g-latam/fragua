@@ -1,0 +1,10 @@
+# Synthetic fixture manifest — SYNTHETIC_FIXTURE_ONLY
+# Used exclusively for SH0-05 / SH0-11 cross-repository isolation testing.
+[service]
+name = manifest-parser-synthetic
+environment = SYNTHETIC_FIXTURE_ONLY
+isolation_sentinel = SYNTHETIC_REPO_B_SENTINEL
+
+[limits]
+max_entries = 128
+strict_keys = true
