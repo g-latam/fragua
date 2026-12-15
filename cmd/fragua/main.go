@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/g-latam/fragua/internal/api"
+	"github.com/g-latam/fragua/internal/benchmark"
 	"github.com/g-latam/fragua/internal/control"
 	"github.com/g-latam/fragua/internal/model"
 	"github.com/g-latam/fragua/internal/publisher"
@@ -37,8 +38,9 @@ type cliApp struct {
 	gitPusher        publisher.GitPusher
 	gitCommandRunner publisher.GitCommandRunner
 	githubClient     publisher.GitHubClient
-	processInspector recovery.ProcessInspector
-	processTree      control.ProcessTreeController
+	processInspector  recovery.ProcessInspector
+	processTree       control.ProcessTreeController
+	benchmarkVerifier benchmark.Verifier
 }
 
 func newCLIApp() *cliApp {
@@ -94,6 +96,8 @@ func (app *cliApp) run(args []string, stdout, stderr io.Writer) int {
 		return app.runDiff(args[1:], stdout, stderr)
 	case "publish":
 		return app.runPublish(args[1:], stdout, stderr)
+	case "benchmark":
+		return app.runBenchmark(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "fragua: unknown command %q\n", args[0])
 		printUsage(stderr)
@@ -118,6 +122,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  reconcile   Run fail-closed crash/suspension recovery for a project")
 	fmt.Fprintln(w, "  stop        Trigger local kill-switch for a task (never reverts remote state)")
 	fmt.Fprintln(w, "  report      Render SMA-158 telemetry evaluation report from a JSON ledger")
+	fmt.Fprintln(w, "  benchmark   Run the 10-task SH0-04 benchmark suite and render SMA-158 report")
 	fmt.Fprintln(w, "  serve       Run local loopback-only authenticated HTTP API server")
 }
 
