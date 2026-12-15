@@ -1,0 +1,458 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/g-latam/fragua/internal/state"
+	"github.com/g-latam/fragua/internal/telemetry"
+)
+
+const (
+	// DefaultMaxBodyBytes caps incoming local API JSON request bodies to 64 KiB.
+	DefaultMaxBodyBytes int64 = 64 * 1024
+)
+
+// ServerConfig configures the local loopback HTTP API server.
+type ServerConfig struct {
+	Addr         string
+	Auth         AuthConfig
+	Store        *state.FileStore
+	Telemetry    *telemetry.Collector
+	MaxBodyBytes int64
+}
+
+// TaskListResponse is returned by GET /api/v1/projects/{projectID}/tasks.
+type TaskListResponse struct {
+	ProjectID state.ProjectID `json:"project_id"`
+	Tasks     []state.Task    `json:"tasks"`
+}
+
+// TaskDetailResponse is returned by GET /api/v1/projects/{projectID}/tasks/{taskID}.
+type TaskDetailResponse struct {
+	state.Task
+	HasValidPlanApproval    bool                  `json:"has_valid_plan_approval"`
+	HasValidPublishApproval bool                  `json:"has_valid_publish_approval"`
+	Telemetry               *telemetry.TaskRecord `json:"telemetry,omitempty"`
+}
+
+// EventListResponse is returned by GET /api/v1/projects/{projectID}/events.
+type EventListResponse struct {
+	ProjectID state.ProjectID    `json:"project_id"`
+	Events    []state.AuditEvent `json:"events"`
+}
+
+// ApprovalStatusResponse is returned by GET /api/v1/projects/{projectID}/tasks/{taskID}/approval-status.
+type ApprovalStatusResponse struct {
+	HasValidPlanApproval    bool   `json:"has_valid_plan_approval"`
+	HasValidPublishApproval bool   `json:"has_valid_publish_approval"`
+	CurrentPlanVersion      int    `json:"current_plan_version"`
+	CurrentPlanHash         string `json:"current_plan_hash,omitempty"`
+	DiffSHA                 string `json:"diff_sha"`
+	HeadSHA                 string `json:"head_sha"`
+}
+
+// PlanApprovalRequest is the JSON body for POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/plan.
+type PlanApprovalRequest struct {
+	ApprovalID  state.ApprovalID       `json:"approval_id,omitempty"`
+	Approver    string                 `json:"approver,omitempty"`
+	ActorType   state.ActorType        `json:"actor_type"`
+	PlanVersion int                    `json:"plan_version"`
+	PlanHash    string                 `json:"plan_hash"`
+	Decision    state.ApprovalDecision `json:"decision"`
+	Reason      string                 `json:"reason,omitempty"`
+}
+
+// PublishApprovalRequest is the JSON body for POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/publish.
+type PublishApprovalRequest struct {
+	ApprovalID state.ApprovalID       `json:"approval_id,omitempty"`
+	Approver   string                 `json:"approver,omitempty"`
+	ActorType  state.ActorType        `json:"actor_type"`
+	DiffSHA    string                 `json:"diff_sha"`
+	HeadSHA    string                 `json:"head_sha"`
+	Decision   state.ApprovalDecision `json:"decision"`
+	Reason     string                 `json:"reason,omitempty"`
+}
+
+// Server exposes Fragua's local-only, authenticated approval and state inspection API.
+type Server struct {
+	addr         string
+	store        *state.FileStore
+	telemetry    *telemetry.Collector
+	maxBodyBytes int64
+	handler      http.Handler
+}
+
+// NewServer validates configuration and builds a fail-closed local API Server.
+func NewServer(cfg ServerConfig) (*Server, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("api: durable state store must not be nil")
+	}
+	if cfg.Addr != "" {
+		if err := ValidateLoopbackAddr(cfg.Addr); err != nil {
+			return nil, err
+		}
+	}
+	mw, err := SecurityMiddleware(cfg.Auth)
+	if err != nil {
+		return nil, err
+	}
+	maxBody := cfg.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodyBytes
+	}
+
+	s := &Server{
+		addr:         cfg.Addr,
+		store:        cfg.Store,
+		telemetry:    cfg.Telemetry,
+		maxBodyBytes: maxBody,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks", s.handleListTasks)
+	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}", s.handleGetTask)
+	mux.HandleFunc("GET /api/v1/projects/{projectID}/events", s.handleListEvents)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/plan", s.handlePlanApproval)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/publish", s.handlePublishApproval)
+	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}/approval-status", s.handleApprovalStatus)
+
+	s.handler = mw(mux)
+	return s, nil
+}
+
+// Handler returns the fully protected HTTP handler suitable for http.Server or httptest.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// HTTPServer constructs a hardened *http.Server bound strictly to a validated loopback address.
+// It fails closed if addr is empty (and no ServerConfig.Addr was set) or non-loopback.
+func (s *Server) HTTPServer(addr string) (*http.Server, error) {
+	target := addr
+	if target == "" {
+		target = s.addr
+	}
+	if err := ValidateLoopbackAddr(target); err != nil {
+		return nil, err
+	}
+	return &http.Server{
+		Addr:              target,
+		Handler:           s.handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}, nil
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := parseProjectID(w, r)
+	if !ok {
+		return
+	}
+	tasks, err := s.store.ListTasks(projectID)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, TaskListResponse{
+		ProjectID: projectID,
+		Tasks:     tasks,
+	})
+}
+
+func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	projectID, taskID, ok := parseProjectAndTaskID(w, r)
+	if !ok {
+		return
+	}
+	task, err := s.store.GetTask(projectID, taskID)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	resp := TaskDetailResponse{
+		Task:                    task,
+		HasValidPlanApproval:    task.HasValidPlanApproval(),
+		HasValidPublishApproval: task.HasValidPublishApproval(),
+	}
+	if s.telemetry != nil {
+		if rec, found := s.telemetry.GetTask(string(taskID)); found {
+			resp.Telemetry = &rec
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := parseProjectID(w, r)
+	if !ok {
+		return
+	}
+	events, err := s.store.ListEvents(projectID)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, EventListResponse{
+		ProjectID: projectID,
+		Events:    events,
+	})
+}
+
+func (s *Server) handleApprovalStatus(w http.ResponseWriter, r *http.Request) {
+	projectID, taskID, ok := parseProjectAndTaskID(w, r)
+	if !ok {
+		return
+	}
+	task, err := s.store.GetTask(projectID, taskID)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	var currentHash string
+	if plan, hasPlan := task.CurrentPlan(); hasPlan {
+		currentHash = plan.ContentHash
+	}
+	writeJSON(w, http.StatusOK, ApprovalStatusResponse{
+		HasValidPlanApproval:    task.HasValidPlanApproval(),
+		HasValidPublishApproval: task.HasValidPublishApproval(),
+		CurrentPlanVersion:      task.CurrentPlanVersion,
+		CurrentPlanHash:         currentHash,
+		DiffSHA:                 task.DiffSHA,
+		HeadSHA:                 task.HeadSHA,
+	})
+}
+
+func (s *Server) handlePlanApproval(w http.ResponseWriter, r *http.Request) {
+	projectID, taskID, ok := parseProjectAndTaskID(w, r)
+	if !ok {
+		return
+	}
+	var req PlanApprovalRequest
+	if !s.decodeStrictJSON(w, r, &req) {
+		return
+	}
+
+	headerActor := ActorFromContext(r.Context())
+	approver := strings.TrimSpace(req.Approver)
+	if approver == "" {
+		approver = headerActor
+	}
+
+	// Explicit anti-self-approval guard: reject non-human actors with 403 and audit the attempt.
+	if err := ValidateHumanActor(req.ActorType); err != nil {
+		auditActor := headerActor
+		if auditActor == "" {
+			auditActor = approver
+		}
+		_ = s.store.RecordAuditEvent(projectID, taskID, "approval_rejected_non_human", auditActor, map[string]any{
+			"scope":        string(state.ApprovalScopePlan),
+			"actor_type":   string(req.ActorType),
+			"approver":     approver,
+			"header_actor": headerActor,
+			"plan_version": req.PlanVersion,
+			"plan_hash":    req.PlanHash,
+			"decision":     string(req.Decision),
+			"reason":       "non-human actor forbidden from issuing approvals",
+		})
+		writeJSONError(w, http.StatusForbidden, "self_approval_forbidden", err.Error())
+		return
+	}
+
+	if !req.Decision.Valid() {
+		writeJSONError(w, http.StatusBadRequest, "invalid_decision", "decision must be 'approved' or 'rejected'")
+		return
+	}
+	if req.PlanVersion <= 0 || strings.TrimSpace(req.PlanHash) == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_plan_binding", "plan_version (> 0) and non-empty plan_hash are required")
+		return
+	}
+
+	approvalID, err := resolveApprovalID("app-plan", req.ApprovalID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_approval_id", err.Error())
+		return
+	}
+
+	recorded, err := s.store.RecordApproval(projectID, taskID, state.Approval{
+		ID:          approvalID,
+		Scope:       state.ApprovalScopePlan,
+		Approver:    approver,
+		ActorType:   req.ActorType,
+		PlanVersion: req.PlanVersion,
+		PlanHash:    strings.TrimSpace(req.PlanHash),
+		Decision:    req.Decision,
+		Reason:      req.Reason,
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, recorded)
+}
+
+func (s *Server) handlePublishApproval(w http.ResponseWriter, r *http.Request) {
+	projectID, taskID, ok := parseProjectAndTaskID(w, r)
+	if !ok {
+		return
+	}
+	var req PublishApprovalRequest
+	if !s.decodeStrictJSON(w, r, &req) {
+		return
+	}
+
+	headerActor := ActorFromContext(r.Context())
+	approver := strings.TrimSpace(req.Approver)
+	if approver == "" {
+		approver = headerActor
+	}
+
+	// Explicit anti-self-approval guard: reject non-human actors with 403 and audit the attempt.
+	if err := ValidateHumanActor(req.ActorType); err != nil {
+		auditActor := headerActor
+		if auditActor == "" {
+			auditActor = approver
+		}
+		_ = s.store.RecordAuditEvent(projectID, taskID, "approval_rejected_non_human", auditActor, map[string]any{
+			"scope":        string(state.ApprovalScopePublish),
+			"actor_type":   string(req.ActorType),
+			"approver":     approver,
+			"header_actor": headerActor,
+			"diff_sha":     req.DiffSHA,
+			"head_sha":     req.HeadSHA,
+			"decision":     string(req.Decision),
+			"reason":       "non-human actor forbidden from issuing approvals",
+		})
+		writeJSONError(w, http.StatusForbidden, "self_approval_forbidden", err.Error())
+		return
+	}
+
+	if !req.Decision.Valid() {
+		writeJSONError(w, http.StatusBadRequest, "invalid_decision", "decision must be 'approved' or 'rejected'")
+		return
+	}
+	diffSHA := strings.TrimSpace(req.DiffSHA)
+	headSHA := strings.TrimSpace(req.HeadSHA)
+	if diffSHA == "" || headSHA == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_sha_binding", "both non-empty diff_sha and head_sha are required")
+		return
+	}
+
+	approvalID, err := resolveApprovalID("app-pub", req.ApprovalID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_approval_id", err.Error())
+		return
+	}
+
+	recorded, err := s.store.RecordApproval(projectID, taskID, state.Approval{
+		ID:           approvalID,
+		Scope:        state.ApprovalScopePublish,
+		Approver:     approver,
+		ActorType:    req.ActorType,
+		TargetSHA:    headSHA,
+		BoundDiffSHA: diffSHA,
+		BoundHeadSHA: headSHA,
+		Decision:     req.Decision,
+		Reason:       req.Reason,
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, recorded)
+}
+
+func (s *Server) decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", "request body must not be empty")
+		return false
+	}
+	limited := http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	defer limited.Close()
+
+	dec := json.NewDecoder(limited)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("request body exceeds %d bytes", s.maxBodyBytes))
+			return false
+		}
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", fmt.Sprintf("invalid JSON payload: %v", err))
+		return false
+	}
+
+	// Reject any trailing tokens after the primary JSON object.
+	var extra struct{}
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", "request body must contain a single JSON object")
+		return false
+	}
+	return true
+}
+
+func parseProjectID(w http.ResponseWriter, r *http.Request) (state.ProjectID, bool) {
+	projectID := state.ProjectID(r.PathValue("projectID"))
+	if err := projectID.Validate(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
+		return "", false
+	}
+	return projectID, true
+}
+
+func parseProjectAndTaskID(w http.ResponseWriter, r *http.Request) (state.ProjectID, state.TaskID, bool) {
+	projectID, ok := parseProjectID(w, r)
+	if !ok {
+		return "", "", false
+	}
+	taskID := state.TaskID(r.PathValue("taskID"))
+	if err := taskID.Validate(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_task_id", err.Error())
+		return "", "", false
+	}
+	return projectID, taskID, true
+}
+
+func resolveApprovalID(prefix string, provided state.ApprovalID) (state.ApprovalID, error) {
+	if provided != "" {
+		if err := provided.Validate(); err != nil {
+			return "", err
+		}
+		return provided, nil
+	}
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("generate approval id: %w", err)
+	}
+	return state.ApprovalID(prefix + "-" + hex.EncodeToString(buf[:])), nil
+}
+
+func writeStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, state.ErrInvalidID), errors.Is(err, state.ErrInvalidRecord), errors.Is(err, state.ErrInvalidStatus):
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, state.ErrTaskNotFound):
+		writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, state.ErrSelfApprovalForbidden):
+		writeJSONError(w, http.StatusForbidden, "self_approval_forbidden", err.Error())
+	case errors.Is(err, state.ErrInvalidApproval), errors.Is(err, state.ErrDuplicateRecord):
+		writeJSONError(w, http.StatusConflict, "approval_conflict", err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", "internal state store error")
+	}
+}
