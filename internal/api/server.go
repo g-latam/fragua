@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/g-latam/fragua/internal/control"
+	"github.com/g-latam/fragua/internal/recovery"
 	"github.com/g-latam/fragua/internal/state"
 	"github.com/g-latam/fragua/internal/telemetry"
 )
@@ -18,15 +20,31 @@ import (
 const (
 	// DefaultMaxBodyBytes caps incoming local API JSON request bodies to 64 KiB.
 	DefaultMaxBodyBytes int64 = 64 * 1024
+
+	// DefaultManifestPath is the default Lima sandbox manifest checked by GET /api/v1/doctor.
+	DefaultManifestPath = "infra/lima/factory.yaml"
+
+	// DefaultFactoryCtlPath is the default factoryctl executable checked by GET /api/v1/doctor.
+	DefaultFactoryCtlPath = "infra/lima/factoryctl"
+
+	// DefaultReconcileStaleThreshold is used when POST /reconcile omits stale_threshold_seconds.
+	DefaultReconcileStaleThreshold = 5 * time.Minute
 )
 
 // ServerConfig configures the local loopback HTTP API server.
 type ServerConfig struct {
-	Addr         string
-	Auth         AuthConfig
-	Store        *state.FileStore
-	Telemetry    *telemetry.Collector
-	MaxBodyBytes int64
+	Addr           string
+	Auth           AuthConfig
+	Store          *state.FileStore
+	Telemetry      *telemetry.Collector
+	MaxBodyBytes   int64
+	StateDir       string
+	ManifestPath   string
+	FactoryCtlPath string
+	DoctorFn       func() DoctorResponse
+	Reconciler     *recovery.Reconciler
+	StopController *control.StopController
+	Clock          func() time.Time
 }
 
 // TaskListResponse is returned by GET /api/v1/projects/{projectID}/tasks.
@@ -35,11 +53,22 @@ type TaskListResponse struct {
 	Tasks     []state.Task    `json:"tasks"`
 }
 
+// LeaseSummary exposes safe lease metadata without ever leaking Lease.Token.
+type LeaseSummary struct {
+	Owner       string    `json:"owner"`
+	Active      bool      `json:"active"`
+	AcquiredAt  time.Time `json:"acquired_at"`
+	HeartbeatAt time.Time `json:"heartbeat_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
 // TaskDetailResponse is returned by GET /api/v1/projects/{projectID}/tasks/{taskID}.
 type TaskDetailResponse struct {
 	state.Task
 	HasValidPlanApproval    bool                  `json:"has_valid_plan_approval"`
 	HasValidPublishApproval bool                  `json:"has_valid_publish_approval"`
+	LeaseActive             bool                  `json:"lease_active"`
+	Lease                   *LeaseSummary         `json:"lease,omitempty"`
 	Telemetry               *telemetry.TaskRecord `json:"telemetry,omitempty"`
 }
 
@@ -83,11 +112,18 @@ type PublishApprovalRequest struct {
 
 // Server exposes Fragua's local-only, authenticated approval and state inspection API.
 type Server struct {
-	addr         string
-	store        *state.FileStore
-	telemetry    *telemetry.Collector
-	maxBodyBytes int64
-	handler      http.Handler
+	addr           string
+	store          *state.FileStore
+	telemetry      *telemetry.Collector
+	maxBodyBytes   int64
+	stateDir       string
+	manifestPath   string
+	factoryCtlPath string
+	doctorFn       func() DoctorResponse
+	reconciler     *recovery.Reconciler
+	stopController *control.StopController
+	clock          func() time.Time
+	handler        http.Handler
 }
 
 // NewServer validates configuration and builds a fail-closed local API Server.
@@ -108,22 +144,48 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
 	}
+	manifestPath := strings.TrimSpace(cfg.ManifestPath)
+	if manifestPath == "" {
+		manifestPath = DefaultManifestPath
+	}
+	factoryCtlPath := strings.TrimSpace(cfg.FactoryCtlPath)
+	if factoryCtlPath == "" {
+		factoryCtlPath = DefaultFactoryCtlPath
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = func() time.Time { return time.Now().UTC() }
+	}
 
 	s := &Server{
-		addr:         cfg.Addr,
-		store:        cfg.Store,
-		telemetry:    cfg.Telemetry,
-		maxBodyBytes: maxBody,
+		addr:           cfg.Addr,
+		store:          cfg.Store,
+		telemetry:      cfg.Telemetry,
+		maxBodyBytes:   maxBody,
+		stateDir:       strings.TrimSpace(cfg.StateDir),
+		manifestPath:   manifestPath,
+		factoryCtlPath: factoryCtlPath,
+		doctorFn:       cfg.DoctorFn,
+		reconciler:     cfg.Reconciler,
+		stopController: cfg.StopController,
+		clock:          clock,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /api/v1/doctor", s.handleDoctor)
+	mux.HandleFunc("GET /api/v1/projects", s.handleListProjects)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks", s.handleListTasks)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks", s.handleCreateTask)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}", s.handleGetTask)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/plans", s.handleRecordPlan)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/stop", s.handleStopTask)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/reconcile", s.handleReconcileProject)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/events", s.handleListEvents)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/plan", s.handlePlanApproval)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/publish", s.handlePublishApproval)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}/approval-status", s.handleApprovalStatus)
+	mux.HandleFunc("GET /api/v1/telemetry/report", s.handleTelemetryReport)
 
 	s.handler = mw(mux)
 	return s, nil
@@ -188,6 +250,25 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		Task:                    task,
 		HasValidPlanApproval:    task.HasValidPlanApproval(),
 		HasValidPublishApproval: task.HasValidPublishApproval(),
+	}
+	lease, leaseErr := s.store.InspectLease(projectID, taskID)
+	if leaseErr == nil {
+		active, err := s.store.IsLeaseActive(projectID, taskID)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		resp.LeaseActive = active
+		resp.Lease = &LeaseSummary{
+			Owner:       lease.Owner,
+			Active:      active,
+			AcquiredAt:  lease.AcquiredAt,
+			HeartbeatAt: lease.HeartbeatAt,
+			ExpiresAt:   lease.ExpiresAt,
+		}
+	} else if !errors.Is(leaseErr, state.ErrLeaseNotFound) {
+		writeStoreError(w, leaseErr)
+		return
 	}
 	if s.telemetry != nil {
 		if rec, found := s.telemetry.GetTask(string(taskID)); found {
@@ -406,6 +487,37 @@ func (s *Server) decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst an
 	return true
 }
 
+func (s *Server) decodeOptionalStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		return true
+	}
+	limited := http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	defer limited.Close()
+
+	dec := json.NewDecoder(limited)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("request body exceeds %d bytes", s.maxBodyBytes))
+			return false
+		}
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", fmt.Sprintf("invalid JSON payload: %v", err))
+		return false
+	}
+
+	var extra struct{}
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", "request body must contain a single JSON object")
+		return false
+	}
+	return true
+}
+
 func parseProjectID(w http.ResponseWriter, r *http.Request) (state.ProjectID, bool) {
 	projectID := state.ProjectID(r.PathValue("projectID"))
 	if err := projectID.Validate(); err != nil {
@@ -450,6 +562,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, state.ErrSelfApprovalForbidden):
 		writeJSONError(w, http.StatusForbidden, "self_approval_forbidden", err.Error())
+	case errors.Is(err, state.ErrTaskAlreadyExists):
+		writeJSONError(w, http.StatusConflict, "task_already_exists", err.Error())
 	case errors.Is(err, state.ErrInvalidApproval), errors.Is(err, state.ErrDuplicateRecord):
 		writeJSONError(w, http.StatusConflict, "approval_conflict", err.Error())
 	default:
