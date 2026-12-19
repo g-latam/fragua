@@ -1302,3 +1302,120 @@ func TestSubcommandHelpAndEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestServeCommandWiresGUIEndpoints(t *testing.T) {
+	stateDir := t.TempDir()
+	realManifest := filepath.Join("..", "..", "infra", "lima", "factory.yaml")
+	realFactoryctl := filepath.Join("..", "..", "infra", "lima", "factoryctl")
+
+	var capturedHandler http.Handler
+	app := newTestApp(
+		map[string]string{"FRAGUA_API_TOKEN": testBearerToken},
+		func(_ string, h http.Handler) error {
+			capturedHandler = h
+			return nil
+		},
+	)
+	app.processInspector = &fakeProcessInspector{alive: map[int]bool{}}
+
+	var stdout, stderr bytes.Buffer
+	code := app.run([]string{
+		"serve",
+		"--state-dir", stateDir,
+		"--addr", "127.0.0.1:8787",
+		"--manifest", realManifest,
+		"--factoryctl", realFactoryctl,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("serve exit = %d, want 0 (stderr=%q)", code, stderr.String())
+	}
+	if capturedHandler == nil {
+		t.Fatal("expected capturedHandler to be non-nil")
+	}
+
+	doReq := func(method, path string, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr *strings.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		} else {
+			rdr = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, "http://127.0.0.1:8787"+path, rdr)
+		req.Host = "127.0.0.1:8787"
+		req.Header.Set("Authorization", "Bearer "+testBearerToken)
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(api.ActorHeader, "cli-operator")
+		}
+		rec := httptest.NewRecorder()
+		capturedHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. GET /api/v1/doctor
+	rec := doReq(http.MethodGet, "/api/v1/doctor", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/doctor = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var doc api.DoctorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || !doc.OK {
+		t.Fatalf("unexpected doctor response: %+v (err=%v)", doc, err)
+	}
+
+	// 2. POST /api/v1/projects/gui-cli/tasks
+	rec = doReq(http.MethodPost, "/api/v1/projects/gui-cli/tasks", `{"id":"t-1","title":"Serve parity task","budget_usd":10}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST task = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. GET /api/v1/projects
+	rec = doReq(http.MethodGet, "/api/v1/projects", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET projects = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var projResp api.ProjectListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &projResp); err != nil || len(projResp.Projects) != 1 || projResp.Projects[0] != "gui-cli" {
+		t.Fatalf("unexpected projects response: %+v (err=%v)", projResp, err)
+	}
+
+	// 4. POST /api/v1/projects/gui-cli/tasks/t-1/plans
+	rec = doReq(http.MethodPost, "/api/v1/projects/gui-cli/tasks/t-1/plans", `{"summary":"CLI serve plan","files":["cmd/fragua/commands.go"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST plan = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+	var planResp api.RecordPlanResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &planResp); err != nil || planResp.PlanVersion != 1 || len(planResp.PlanHash) != 64 {
+		t.Fatalf("unexpected plan response: %+v (err=%v)", planResp, err)
+	}
+
+	// 5. POST /api/v1/projects/gui-cli/reconcile
+	rec = doReq(http.MethodPost, "/api/v1/projects/gui-cli/reconcile", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST reconcile = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var recResp api.ReconcileResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &recResp); err != nil || len(recResp.Outcomes) != 1 || recResp.HostAvailabilityNote == "" {
+		t.Fatalf("unexpected reconcile response: %+v (err=%v)", recResp, err)
+	}
+
+	// 6. POST /api/v1/projects/gui-cli/tasks/t-1/stop
+	rec = doReq(http.MethodPost, "/api/v1/projects/gui-cli/tasks/t-1/stop", `{"actor":"cli-operator","reason":"verify stop wiring"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST stop = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var stopRep control.StopReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &stopRep); err != nil || !stopRep.ConfirmedStopped || !stopRep.StopLatchPersisted || stopRep.ExternalReverted {
+		t.Fatalf("unexpected stop report: %+v (err=%v)", stopRep, err)
+	}
+
+	// 7. GET /api/v1/telemetry/report (without --ledger -> valid zero-spend partial-data report)
+	rec = doReq(http.MethodGet, "/api/v1/telemetry/report", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET telemetry report = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var rep telemetry.EconomyReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil || !rep.PartialData || rep.TotalDirectCostUSD != 0 {
+		t.Fatalf("unexpected zero-spend report: %+v (err=%v)", rep, err)
+	}
+}

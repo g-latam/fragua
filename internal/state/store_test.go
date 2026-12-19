@@ -954,3 +954,56 @@ func TestFileStore_RecordAuditEventAndStrictBoundSHA(t *testing.T) {
 		t.Fatalf("RecordApproval exact SHAs failed: %v", err)
 	}
 }
+
+func TestFileStore_ListProjects(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileStore failed: %v", err)
+	}
+
+	// Empty state dir returns empty non-nil slice.
+	projects, err := store.ListProjects()
+	if err != nil {
+		t.Fatalf("ListProjects empty failed: %v", err)
+	}
+	if projects == nil || len(projects) != 0 {
+		t.Fatalf("ListProjects empty = %#v, want non-nil empty slice", projects)
+	}
+
+	// Create tasks across multiple projects out of alphabetical order.
+	for _, pid := range []ProjectID{"zeta", "alpha", "mid-1"} {
+		if _, err := store.CreateTask(Task{
+			ID:        "t1",
+			ProjectID: pid,
+			Title:     "Task for " + string(pid),
+		}, "seto"); err != nil {
+			t.Fatalf("CreateTask %s failed: %v", pid, err)
+		}
+	}
+
+	// Stray files and invalid directory names under projects/ must be ignored safely.
+	if err := os.MkdirAll(filepath.Join(dir, "projects", ".hidden"), 0o700); err != nil {
+		t.Fatalf("mkdir hidden: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "projects", "-bad-prefix"), 0o700); err != nil {
+		t.Fatalf("mkdir bad: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "projects", "stray.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write stray: %v", err)
+	}
+
+	projects, err = store.ListProjects()
+	if err != nil {
+		t.Fatalf("ListProjects populated failed: %v", err)
+	}
+	want := []ProjectID{"alpha", "mid-1", "zeta"}
+	if len(projects) != len(want) {
+		t.Fatalf("ListProjects = %v, want %v", projects, want)
+	}
+	for i := range want {
+		if projects[i] != want[i] {
+			t.Fatalf("ListProjects[%d] = %q, want %q", i, projects[i], want[i])
+		}
+	}
+}
