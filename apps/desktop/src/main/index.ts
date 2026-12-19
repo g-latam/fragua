@@ -217,12 +217,13 @@ export async function bootstrapDesktopApp(
 }
 
 function isElectronMainRuntime(): boolean {
+  const proc = process as typeof process & { readonly type?: unknown };
   return (
-    typeof process !== "undefined" &&
-    typeof process.versions === "object" &&
-    process.versions !== null &&
-    typeof process.versions.electron === "string" &&
-    process.type === "browser"
+    typeof proc !== "undefined" &&
+    typeof proc.versions === "object" &&
+    proc.versions !== null &&
+    typeof proc.versions.electron === "string" &&
+    proc.type === "browser"
   );
 }
 

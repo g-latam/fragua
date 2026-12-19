@@ -50,7 +50,7 @@ let checkedCodeCount = 0;
 
 for (const dirName of CODE_DIRS) {
   const absDir = join(ROOT, dirName);
-  for (const filePath of collectFiles(absDir, new Set([".ts", ".js"]))) {
+  for (const filePath of collectFiles(absDir, new Set([".ts", ".js", ".cjs"]))) {
     checkedCodeCount += 1;
     const rel = relative(ROOT, filePath);
     const content = readFileSync(filePath, "utf8");
