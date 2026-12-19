@@ -47,9 +47,19 @@ export interface DoctorCheck {
   readonly details: string;
 }
 
+export interface DoctorRuntimeSummary {
+  readonly driver: string;
+  readonly arch: string;
+  readonly cpus: number;
+  readonly memory: string;
+  readonly disk: string;
+  readonly concurrency: number;
+}
+
 export interface DoctorResponse {
   readonly ok: boolean;
   readonly checks: readonly DoctorCheck[];
+  readonly runtime?: DoctorRuntimeSummary;
   readonly host_availability_note?: string;
 }
 
@@ -216,9 +226,19 @@ export interface TaskTelemetryRecord {
   readonly baseline_source: BaselineSource;
 }
 
+export interface LeaseSummary {
+  readonly owner: string;
+  readonly active: boolean;
+  readonly acquired_at: string;
+  readonly heartbeat_at: string;
+  readonly expires_at: string;
+}
+
 export interface TaskDetailResponse extends Task {
   readonly has_valid_plan_approval: boolean;
   readonly has_valid_publish_approval: boolean;
+  readonly lease_active?: boolean;
+  readonly lease?: LeaseSummary;
   readonly telemetry?: TaskTelemetryRecord;
 }
 
@@ -259,8 +279,18 @@ export interface RecordPlanInput {
   readonly project_id: string;
   readonly task_id: string;
   readonly summary: string;
-  readonly content_hash?: string;
+  readonly files?: readonly string[];
   readonly actor?: string;
+}
+
+export interface RecordPlanResponse {
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly plan_version: number;
+  readonly plan_hash: string;
+  readonly summary: string;
+  readonly files?: readonly string[];
+  readonly created_at: string;
 }
 
 export interface PlanApprovalInput {
@@ -309,13 +339,14 @@ export interface ReconcileOutcome {
 
 export interface ReconcileProjectInput {
   readonly project_id: string;
-  readonly stale_threshold_sec?: number;
+  readonly stale_threshold_seconds?: number;
   readonly actor?: string;
 }
 
 export interface ReconcileResponse {
   readonly project_id: string;
   readonly outcomes: readonly ReconcileOutcome[];
+  readonly host_availability_note?: string;
 }
 
 export interface KillReport {
@@ -333,6 +364,7 @@ export interface StopTaskInput {
   readonly project_id: string;
   readonly task_id: string;
   readonly actor?: string;
+  readonly actor_type?: "human";
   readonly reason: string;
 }
 
@@ -423,7 +455,7 @@ export interface FraguaDesktopApi {
   listTasks(projectID: string): Promise<TaskListResponse>;
   getTask(projectID: string, taskID: string): Promise<TaskDetailResponse>;
   createTask(input: CreateTaskInput): Promise<Task>;
-  recordPlan(input: RecordPlanInput): Promise<PlanRevision>;
+  recordPlan(input: RecordPlanInput): Promise<RecordPlanResponse>;
   getApprovalStatus(projectID: string, taskID: string): Promise<ApprovalStatusResponse>;
   approvePlan(input: PlanApprovalInput): Promise<Approval>;
   approvePublish(input: PublishApprovalInput): Promise<Approval>;

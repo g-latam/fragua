@@ -7,9 +7,9 @@ import {
   type DoctorResponse,
   type EventListResponse,
   type IpcChannel,
-  type PlanRevision,
   type ProjectListResponse,
   type ReconcileResponse,
+  type RecordPlanResponse,
   type SidecarStatus,
   type StopReport,
   type Task,
@@ -235,15 +235,22 @@ export function registerIpcHandlers(
     const pid = validateIdentifier(input.project_id, "project_id");
     const tid = validateIdentifier(input.task_id, "task_id");
     const summary = validateRequiredString(input.summary, "summary");
-    const contentHash = validateOptionalString(input.content_hash, "content_hash", 128);
     const actor = validateOptionalActor(input.actor, "actor");
+
+    let files: string[] | undefined;
+    if (input.files !== undefined) {
+      if (!Array.isArray(input.files)) {
+        throw new IpcValidationError("INVALID_FILES", "files", "files must be an array of strings");
+      }
+      files = input.files.map((item, idx) => validateRequiredString(item, `files[${idx}]`, 512));
+    }
 
     const payload: Record<string, unknown> = {
       summary,
-      ...(contentHash !== undefined ? { content_hash: contentHash } : {}),
+      ...(files !== undefined && files.length > 0 ? { files } : {}),
     };
 
-    return sidecar.request<PlanRevision>(
+    return sidecar.request<RecordPlanResponse>(
       "POST",
       `/api/v1/projects/${pid}/tasks/${tid}/plans`,
       payload,
@@ -334,14 +341,17 @@ export function registerIpcHandlers(
   bind(IPC_CHANNELS.RECONCILE_PROJECT, (rawInput) => {
     const input = assertRecord(rawInput, "input");
     const pid = validateIdentifier(input.project_id, "project_id");
-    const staleThresholdSec = validateOptionalNonNegativeNumber(
-      input.stale_threshold_sec,
-      "stale_threshold_sec",
-    );
+    let staleThresholdSeconds: number | undefined;
+    if (input.stale_threshold_seconds !== undefined) {
+      staleThresholdSeconds = validatePositiveInteger(
+        input.stale_threshold_seconds,
+        "stale_threshold_seconds",
+      );
+    }
     const actor = validateOptionalActor(input.actor, "actor");
 
     const payload: Record<string, unknown> = {
-      ...(staleThresholdSec !== undefined ? { stale_threshold_sec: staleThresholdSec } : {}),
+      ...(staleThresholdSeconds !== undefined ? { stale_threshold_seconds: staleThresholdSeconds } : {}),
     };
 
     return sidecar.request<ReconcileResponse>(
@@ -358,9 +368,11 @@ export function registerIpcHandlers(
     const tid = validateIdentifier(input.task_id, "task_id");
     const reason = validateRequiredString(input.reason, "reason");
     const actor = validateOptionalActor(input.actor, "actor");
+    const actorType = validateHumanActorType(input.actor_type);
 
     const payload: Record<string, unknown> = {
       reason,
+      actor_type: actorType,
       ...(actor !== undefined ? { actor } : {}),
     };
 
@@ -368,7 +380,10 @@ export function registerIpcHandlers(
       "POST",
       `/api/v1/projects/${pid}/tasks/${tid}/stop`,
       payload,
-      actor !== undefined ? { actor } : undefined,
+      {
+        actorType: "human",
+        ...(actor !== undefined ? { actor } : {}),
+      },
     );
   });
 

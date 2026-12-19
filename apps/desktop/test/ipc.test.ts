@@ -134,7 +134,7 @@ describe("IPC channel allowlist and handler registration", () => {
       project_id: "demo-project",
       task_id: "task_02",
       summary: "Implement strict IPC and CSP",
-      content_hash: "a".repeat(64),
+      files: ["apps/desktop/src/main/security.ts"],
       actor: "alice",
     });
     await api.getApprovalStatus("demo-project", "task_02");
@@ -159,7 +159,7 @@ describe("IPC channel allowlist and handler registration", () => {
     await api.listEvents("demo-project");
     await api.reconcileProject({
       project_id: "demo-project",
-      stale_threshold_sec: 120,
+      stale_threshold_seconds: 120,
       actor: "alice",
     });
     await api.stopTask({

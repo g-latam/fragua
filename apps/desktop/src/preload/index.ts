@@ -9,12 +9,12 @@ import {
   type FraguaDesktopApi,
   type IpcChannel,
   type PlanApprovalInput,
-  type PlanRevision,
   type ProjectListResponse,
   type PublishApprovalInput,
   type ReconcileProjectInput,
   type ReconcileResponse,
   type RecordPlanInput,
+  type RecordPlanResponse,
   type SidecarStatus,
   type StopReport,
   type StopTaskInput,
@@ -63,7 +63,7 @@ export function createPreloadApi(ipcRenderer: IpcRendererLike): FraguaDesktopApi
     createTask: (input: CreateTaskInput) =>
       invokeAllowlisted<Task>(ipcRenderer, IPC_CHANNELS.TASKS_CREATE, input),
     recordPlan: (input: RecordPlanInput) =>
-      invokeAllowlisted<PlanRevision>(ipcRenderer, IPC_CHANNELS.PLANS_RECORD, input),
+      invokeAllowlisted<RecordPlanResponse>(ipcRenderer, IPC_CHANNELS.PLANS_RECORD, input),
     getApprovalStatus: (projectID: string, taskID: string) =>
       invokeAllowlisted<ApprovalStatusResponse>(
         ipcRenderer,
