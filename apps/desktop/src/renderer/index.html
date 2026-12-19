@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    />
+    <title>Fragua Studio — Self-Hosted AI Factory</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <div class="studio-shell">
+      <aside class="sidebar" aria-label="Workspace sections">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">FG</div>
+          <div class="brand-copy">
+            <span class="brand-title">Fragua Studio</span>
+            <span class="brand-subtitle">Self-Hosted AI Factory</span>
+          </div>
+        </div>
+
+        <nav class="nav-list" aria-label="Primary navigation">
+          <button
+            type="button"
+            class="nav-item is-active"
+            data-view="host-tasks"
+            aria-current="page"
+          >
+            <span class="nav-code">01</span>
+            <span class="nav-label">Host &amp; Tasks</span>
+          </button>
+          <button type="button" class="nav-item" data-view="approvals-diff">
+            <span class="nav-code">02</span>
+            <span class="nav-label">Approvals &amp; Diff</span>
+          </button>
+          <button type="button" class="nav-item" data-view="timeline-benchmark">
+            <span class="nav-code">03</span>
+            <span class="nav-label">Timeline &amp; Benchmark</span>
+          </button>
+          <button type="button" class="nav-item" data-view="cost-telemetry">
+            <span class="nav-code">04</span>
+            <span class="nav-label">Cost &amp; Telemetry</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="trust-pill">
+            <span class="trust-dot" aria-hidden="true"></span>
+            <span>Sandbox + Context Isolation</span>
+          </div>
+          <p class="trust-caption">
+            Renderer has zero network access (<code>connect-src 'none'</code>). All calls route
+            through allowlisted IPC to main.
+          </p>
+        </div>
+      </aside>
+
+      <div class="workspace">
+        <header class="topbar">
+          <div class="topbar-status">
+            <span id="sidecar-badge" class="status-badge status-warn">Sidecar: Connecting</span>
+            <span id="sidecar-addr" class="mono-chip">127.0.0.1 (isolated)</span>
+            <span class="mono-chip chip-muted">Token: Main-process only</span>
+          </div>
+          <div class="topbar-actions">
+            <span id="last-refresh" class="refresh-meta">Awaiting sync</span>
+            <button id="refresh-btn" type="button" class="btn-primary">Refresh</button>
+          </div>
+        </header>
+
+        <section class="disclosure-banner" role="note" aria-label="Self-hosted host availability">
+          <strong class="disclosure-label">Host Availability Disclosure</strong>
+          <p id="host-disclosure-text" class="disclosure-copy">
+            Local self-hosted execution is unavailable while the host is suspended or powered off;
+            active tasks pause until host wake and durable reconciliation.
+          </p>
+        </section>
+
+        <main class="content">
+          <section id="view-host-tasks" class="view-panel is-visible" data-panel="host-tasks">
+            <div class="panel-grid">
+              <article class="card">
+                <div class="card-header">
+                  <h2>Local Sidecar Transport</h2>
+                  <span id="sidecar-pid" class="mono-chip">PID —</span>
+                </div>
+                <dl class="kv-list">
+                  <div class="kv-row">
+                    <dt>State</dt>
+                    <dd id="sidecar-state">initializing</dd>
+                  </div>
+                  <div class="kv-row">
+                    <dt>Loopback Bind</dt>
+                    <dd id="sidecar-bind" class="mono">—</dd>
+                  </div>
+                  <div class="kv-row">
+                    <dt>Started</dt>
+                    <dd id="sidecar-started" class="mono">—</dd>
+                  </div>
+                  <div class="kv-row">
+                    <dt>Credential Boundary</dt>
+                    <dd id="sidecar-token-boundary">Ephemeral env token — never exposed</dd>
+                  </div>
+                </dl>
+                <p id="sidecar-error" class="error-callout is-hidden"></p>
+              </article>
+
+              <article class="card">
+                <div class="card-header">
+                  <h2>Host Doctor Checks</h2>
+                  <span id="doctor-summary" class="status-badge status-muted">Pending</span>
+                </div>
+                <ul id="doctor-checks" class="check-list">
+                  <li class="empty-state">Checking local host readiness…</li>
+                </ul>
+              </article>
+            </div>
+
+            <article class="card card-wide">
+              <div class="card-header">
+                <h2>Registered Projects</h2>
+                <span id="projects-count" class="mono-chip">0 projects</span>
+              </div>
+              <div id="projects-container" class="projects-grid">
+                <p class="empty-state">Loading durable local state projects…</p>
+              </div>
+            </article>
+          </section>
+
+          <section id="view-approvals-diff" class="view-panel" data-panel="approvals-diff">
+            <article class="card card-wide">
+              <div class="card-header">
+                <h2>Approvals &amp; Diff Review</h2>
+                <span class="mono-chip">GUI-04</span>
+              </div>
+              <p class="placeholder-copy">
+                Human-only plan and publish approval workflows (bound to exact plan hash, diff SHA,
+                and head SHA via <code>fragua:approvals:*</code> IPC channels) mount here.
+              </p>
+            </article>
+          </section>
+
+          <section id="view-timeline-benchmark" class="view-panel" data-panel="timeline-benchmark">
+            <article class="card card-wide">
+              <div class="card-header">
+                <h2>Audit Timeline &amp; Benchmark</h2>
+                <span class="mono-chip">GUI-05</span>
+              </div>
+              <p class="placeholder-copy">
+                Append-only project event streams (<code>fragua:events:list</code>), local kill-switch
+                controls (<code>fragua:stop:task</code>), and durable reconciliation outcomes mount
+                here.
+              </p>
+            </article>
+          </section>
+
+          <section id="view-cost-telemetry" class="view-panel" data-panel="cost-telemetry">
+            <article class="card card-wide">
+              <div class="card-header">
+                <h2>Cost &amp; Telemetry Ledger</h2>
+                <span class="mono-chip">GUI-06</span>
+              </div>
+              <p class="placeholder-copy">
+                Strictly separated subscription, model API, CI/infra, and human review telemetry
+                (<code>fragua:telemetry:report</code>) with explicit billing caveats mount here.
+              </p>
+            </article>
+          </section>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

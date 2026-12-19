@@ -1,0 +1,21 @@
+{
+  "name": "@fragua/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hardened Electron desktop shell and ephemeral local fragua serve sidecar",
+  "type": "module",
+  "main": "dist/main/index.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "lint": "node scripts/lint.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "35.1.5",
+    "typescript": "5.8.3"
+  }
+}
