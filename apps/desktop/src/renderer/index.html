@@ -9,7 +9,8 @@
     />
     <title>Fragua Studio — Self-Hosted AI Factory</title>
     <link rel="stylesheet" href="./styles.css" />
-    <script defer src="./app.js"></script>
+    <link rel="stylesheet" href="./panels/host-tasks.css" />
+    <script type="module" src="./app.js"></script>
   </head>
   <body>
     <div class="studio-shell">
@@ -81,53 +82,33 @@
 
         <main class="content">
           <section id="view-host-tasks" class="view-panel is-visible" data-panel="host-tasks">
-            <div class="panel-grid">
-              <article class="card">
-                <div class="card-header">
-                  <h2>Local Sidecar Transport</h2>
-                  <span id="sidecar-pid" class="mono-chip">PID —</span>
-                </div>
-                <dl class="kv-list">
-                  <div class="kv-row">
-                    <dt>State</dt>
-                    <dd id="sidecar-state">initializing</dd>
-                  </div>
-                  <div class="kv-row">
-                    <dt>Loopback Bind</dt>
-                    <dd id="sidecar-bind" class="mono">—</dd>
-                  </div>
-                  <div class="kv-row">
-                    <dt>Started</dt>
-                    <dd id="sidecar-started" class="mono">—</dd>
-                  </div>
-                  <div class="kv-row">
-                    <dt>Credential Boundary</dt>
-                    <dd id="sidecar-token-boundary">Ephemeral env token — never exposed</dd>
-                  </div>
-                </dl>
-                <p id="sidecar-error" class="error-callout is-hidden"></p>
-              </article>
-
-              <article class="card">
-                <div class="card-header">
-                  <h2>Host Doctor Checks</h2>
-                  <span id="doctor-summary" class="status-badge status-muted">Pending</span>
-                </div>
-                <ul id="doctor-checks" class="check-list">
-                  <li class="empty-state">Checking local host readiness…</li>
-                </ul>
-              </article>
-            </div>
-
             <article class="card card-wide">
               <div class="card-header">
-                <h2>Registered Projects</h2>
-                <span id="projects-count" class="mono-chip">0 projects</span>
+                <h2>Local Sidecar Transport</h2>
+                <span id="sidecar-pid" class="mono-chip">PID —</span>
               </div>
-              <div id="projects-container" class="projects-grid">
-                <p class="empty-state">Loading durable local state projects…</p>
-              </div>
+              <dl class="kv-list">
+                <div class="kv-row">
+                  <dt>State</dt>
+                  <dd id="sidecar-state">initializing</dd>
+                </div>
+                <div class="kv-row">
+                  <dt>Loopback Bind</dt>
+                  <dd id="sidecar-bind" class="mono">—</dd>
+                </div>
+                <div class="kv-row">
+                  <dt>Started</dt>
+                  <dd id="sidecar-started" class="mono">—</dd>
+                </div>
+                <div class="kv-row">
+                  <dt>Credential Boundary</dt>
+                  <dd id="sidecar-token-boundary">Ephemeral env token — never exposed</dd>
+                </div>
+              </dl>
+              <p id="sidecar-error" class="error-callout is-hidden"></p>
             </article>
+
+            <div id="host-tasks-panel-root"></div>
           </section>
 
           <section id="view-approvals-diff" class="view-panel" data-panel="approvals-diff">
