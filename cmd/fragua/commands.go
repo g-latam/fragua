@@ -932,6 +932,8 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 	addr := fs.String("addr", "127.0.0.1:8787", "Loopback-only listen address (127.0.0.1:<port>, [::1]:<port>, or localhost:<port>)")
 	tokenEnv := fs.String("token-env", "FRAGUA_API_TOKEN", "Environment variable holding the Bearer API token")
 	ledgerPath := fs.String("ledger", "", "Optional telemetry ledger JSON path for task detail enrichment")
+	manifestPath := fs.String("manifest", api.DefaultManifestPath, "Path to Lima sandbox manifest for /api/v1/doctor")
+	factoryctlPath := fs.String("factoryctl", api.DefaultFactoryCtlPath, "Path to factoryctl executable for /api/v1/doctor")
 
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
@@ -980,11 +982,39 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	checkpoints, err := recovery.NewCheckpointStore(*stateDir, recovery.WithCheckpointClock(app.now))
+	if err != nil {
+		fmt.Fprintf(stderr, "fragua serve: init checkpoint store: %v\n", err)
+		return 1
+	}
+	reconciler, err := recovery.NewReconciler(store, checkpoints, app.sandboxRunner, app.processInspector, app.now)
+	if err != nil {
+		fmt.Fprintf(stderr, "fragua serve: init reconciler: %v\n", err)
+		return 1
+	}
+	stopCtrl, err := control.NewStopController(control.StopControllerConfig{
+		Store:       store,
+		LatchDir:    *stateDir,
+		Sandbox:     app.sandboxRunner,
+		ProcessTree: app.processTree,
+		Clock:       app.now,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "fragua serve: init stop controller: %v\n", err)
+		return 1
+	}
+
 	srv, err := api.NewServer(api.ServerConfig{
-		Addr:      *addr,
-		Auth:      authCfg,
-		Store:     store,
-		Telemetry: collector,
+		Addr:           *addr,
+		Auth:           authCfg,
+		Store:          store,
+		Telemetry:      collector,
+		StateDir:       *stateDir,
+		ManifestPath:   *manifestPath,
+		FactoryCtlPath: *factoryctlPath,
+		Reconciler:     reconciler,
+		StopController: stopCtrl,
+		Clock:          app.now,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "fragua serve: %v\n", err)
