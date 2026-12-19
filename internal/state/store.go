@@ -175,6 +175,37 @@ func (s *FileStore) GetTask(projectID ProjectID, taskID TaskID) (Task, error) {
 	return s.readTaskLocked(projectID, taskID)
 }
 
+// ListProjects returns all valid project identifiers persisted under rootDir, sorted deterministically.
+func (s *FileStore) ListProjects() ([]ProjectID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	projectsDir := filepath.Join(s.rootDir, "projects")
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []ProjectID{}, nil
+		}
+		return nil, fmt.Errorf("state: read projects dir: %w", err)
+	}
+
+	projects := make([]ProjectID, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid := ProjectID(entry.Name())
+		if err := pid.Validate(); err != nil {
+			continue
+		}
+		projects = append(projects, pid)
+	}
+	sort.Slice(projects, func(i, j int) bool {
+		return projects[i] < projects[j]
+	})
+	return projects, nil
+}
+
 // ListTasks returns all Tasks belonging strictly to projectID, sorted deterministically.
 func (s *FileStore) ListTasks(projectID ProjectID) ([]Task, error) {
 	if err := projectID.Validate(); err != nil {
