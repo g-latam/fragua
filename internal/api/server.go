@@ -60,6 +60,7 @@ type ServerConfig struct {
 	GitHubClientFactory  func(GitHubClientRequest) (publisher.GitHubClient, error)
 	DefaultTasksDir      string
 	DefaultRepoDir       string
+	HostProbes           HostProbes
 }
 
 // TaskListResponse is returned by GET /api/v1/projects/{projectID}/tasks.
@@ -132,6 +133,8 @@ type Server struct {
 	telemetryMu                sync.RWMutex
 	telemetry                  *telemetry.Collector
 	telemetryBenchmarkComplete bool
+	settingsMu                 sync.RWMutex
+	hostProbes                 HostProbes
 	maxBodyBytes               int64
 	stateDir                   string
 	manifestPath               string
@@ -216,6 +219,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		gitHubClientFactory:  cfg.GitHubClientFactory,
 		defaultTasksDir:      defaultTasksDir,
 		defaultRepoDir:       defaultRepoDir,
+		hostProbes:           cfg.HostProbes,
 	}
 
 	mux := http.NewServeMux()
@@ -238,6 +242,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("POST /api/v1/model/smoke", s.handleModelSmoke)
 	mux.HandleFunc("POST /api/v1/diff", s.handleDiff)
 	mux.HandleFunc("POST /api/v1/benchmark/run", s.handleBenchmarkRun)
+	mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 
 	s.handler = mw(mux)
 	return s, nil
