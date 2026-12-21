@@ -19,6 +19,7 @@ import {
   type RecordPlanResponse,
   type RunTaskResponse,
   type SandboxKind,
+  type SettingsResponse,
   type SidecarStatus,
   type StopReport,
   type Task,
@@ -742,6 +743,130 @@ export function registerIpcHandlers(
       ...(title !== undefined ? { title } : {}),
       ...(defaultPath !== undefined ? { defaultPath } : {}),
     });
+  });
+
+  bind(IPC_CHANNELS.SETTINGS_GET, () =>
+    sidecar.request<SettingsResponse>("GET", "/api/v1/settings"),
+  );
+
+  bind(IPC_CHANNELS.SETTINGS_UPDATE, (rawInput) => {
+    const input = assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {};
+
+    if (input.stages !== undefined) {
+      if (!Array.isArray(input.stages)) {
+        throw new IpcValidationError("INVALID_STAGES", "stages", "stages must be an array");
+      }
+      const allowedStageIds = new Set(["smoke", "planning", "implementation", "review_diff", "benchmark"]);
+      payload.stages = input.stages.map((rawStage, idx) => {
+        const st = assertRecord(rawStage, `stages[${idx}]`);
+        rejectRawSecretFields(st);
+        const id = validateRequiredString(st.id, `stages[${idx}].id`, 64);
+        if (!allowedStageIds.has(id)) {
+          throw new IpcValidationError("INVALID_STAGE_ID", `stages[${idx}].id`, `unknown stage id '${id}'`);
+        }
+        const provider = validateOptionalProvider(st.provider);
+        if (provider === undefined) {
+          throw new IpcValidationError("INVALID_PROVIDER", `stages[${idx}].provider`, "provider must be 'mock' or 'openai'");
+        }
+        const model = validateRequiredString(st.model, `stages[${idx}].model`, 128);
+        const apiKeyEnv = validateOptionalEnvVarName(st.api_key_env, `stages[${idx}].api_key_env`) ?? "OPENAI_API_KEY";
+        let sandbox: string | undefined;
+        if (st.sandbox !== undefined && st.sandbox !== "") {
+          if (st.sandbox !== "mock" && st.sandbox !== "lima" && st.sandbox !== "local") {
+            throw new IpcValidationError("INVALID_SANDBOX", `stages[${idx}].sandbox`, "sandbox must be 'mock', 'lima', or 'local'");
+          }
+          sandbox = st.sandbox;
+        }
+        const maxUsd = validateOptionalUsdCap(st.max_usd, `stages[${idx}].max_usd`, MAX_BENCHMARK_USD);
+        return {
+          id,
+          provider,
+          model,
+          api_key_env: apiKeyEnv,
+          ...(sandbox !== undefined ? { sandbox } : {}),
+          ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+        };
+      });
+    }
+
+    if (input.active_source !== undefined) {
+      if (
+        input.active_source !== "linear" &&
+        input.active_source !== "github_issues" &&
+        input.active_source !== "both" &&
+        input.active_source !== "manual"
+      ) {
+        throw new IpcValidationError(
+          "INVALID_ACTIVE_SOURCE",
+          "active_source",
+          "active_source must be 'linear', 'github_issues', 'both', or 'manual'",
+        );
+      }
+      payload.active_source = input.active_source;
+    }
+
+    if (input.linear !== undefined) {
+      const lin = assertRecord(input.linear, "linear");
+      rejectRawSecretFields(lin);
+      const enabled = validateOptionalBoolean(lin.enabled, "linear.enabled");
+      const workspace = validateOptionalString(lin.workspace, "linear.workspace", 128);
+      const team = validateOptionalString(lin.team, "linear.team", 128);
+      const project = validateOptionalString(lin.project, "linear.project", 128);
+      const apiKeyEnv = validateOptionalEnvVarName(lin.api_key_env, "linear.api_key_env");
+      payload.linear = {
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(workspace !== undefined ? { workspace } : {}),
+        ...(team !== undefined ? { team } : {}),
+        ...(project !== undefined ? { project } : {}),
+        ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
+      };
+    }
+
+    if (input.github_issues !== undefined) {
+      const ghi = assertRecord(input.github_issues, "github_issues");
+      rejectRawSecretFields(ghi);
+      const enabled = validateOptionalBoolean(ghi.enabled, "github_issues.enabled");
+      const repo = ghi.repo !== undefined && ghi.repo !== "" ? validateRepo(ghi.repo) : undefined;
+      const tokenEnv = validateOptionalEnvVarName(ghi.token_env, "github_issues.token_env");
+      payload.github_issues = {
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(repo !== undefined ? { repo } : {}),
+        ...(tokenEnv !== undefined ? { token_env: tokenEnv } : {}),
+      };
+    }
+
+    if (input.github_pr !== undefined) {
+      const ghp = assertRecord(input.github_pr, "github_pr");
+      rejectRawSecretFields(ghp);
+      const enabled = validateOptionalBoolean(ghp.enabled, "github_pr.enabled");
+      const repo = ghp.repo !== undefined && ghp.repo !== "" ? validateRepo(ghp.repo) : undefined;
+      const remote = validateOptionalString(ghp.remote, "github_pr.remote", 64);
+      const defaultBase =
+        ghp.default_base !== undefined && ghp.default_base !== ""
+          ? validateBranchName(ghp.default_base, "github_pr.default_base")
+          : undefined;
+      const tokenEnv = validateOptionalEnvVarName(ghp.token_env, "github_pr.token_env");
+      const dryRunDefault = validateOptionalBoolean(ghp.dry_run_default, "github_pr.dry_run_default");
+      payload.github_pr = {
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(repo !== undefined ? { repo } : {}),
+        ...(remote !== undefined ? { remote } : {}),
+        ...(defaultBase !== undefined ? { default_base: defaultBase } : {}),
+        ...(tokenEnv !== undefined ? { token_env: tokenEnv } : {}),
+        ...(dryRunDefault !== undefined ? { dry_run_default: dryRunDefault } : {}),
+      };
+    }
+
+    return sidecar.request<SettingsResponse>(
+      "PUT",
+      "/api/v1/settings",
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
   });
 
   return Object.freeze(registered);

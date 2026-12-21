@@ -19,6 +19,8 @@ export const IPC_CHANNELS = Object.freeze({
   TASKS_PUBLISH: "fragua:tasks:publish",
   BENCHMARK_RUN: "fragua:benchmark:run",
   DIALOG_PICK_DIRECTORY: "fragua:dialog:pickDirectory",
+  SETTINGS_GET: "fragua:settings:get",
+  SETTINGS_UPDATE: "fragua:settings:update",
 } as const);
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -715,6 +717,147 @@ export interface BenchmarkResult {
   readonly disclosures: readonly string[];
 }
 
+export interface OrchestrationPipelineStage {
+  readonly order: number;
+  readonly id: string;
+  readonly label: string;
+  readonly boundary: string;
+  readonly status_note: string;
+}
+
+export interface OrchestrationGuardrails {
+  readonly no_auto_merge: boolean;
+  readonly no_auto_deploy: boolean;
+  readonly human_only_approvals: boolean;
+  readonly secret_guard_enabled: boolean;
+  readonly loopback_only_api: boolean;
+  readonly concurrency: number;
+  readonly stage1_cap_usd: number;
+  readonly review_threshold_usd: number;
+  readonly phase0_ceiling_usd: number;
+}
+
+export interface OrchestrationSettingsInfo {
+  readonly framework: string;
+  readonly execution_mode: string;
+  readonly isolation_driver: string;
+  readonly manifest_path: string;
+  readonly state_dir: string;
+  readonly pilot_env_path: string;
+  readonly pilot_env_present: boolean;
+  readonly guardrails: OrchestrationGuardrails;
+  readonly pipeline: readonly OrchestrationPipelineStage[];
+}
+
+export interface ModelStageConfig {
+  readonly id: string;
+  readonly label: string;
+  readonly role: string;
+  readonly provider: ModelProviderKind | string;
+  readonly model: string;
+  readonly api_key_env: string;
+  readonly api_key_configured: boolean;
+  readonly sandbox: SandboxKind | "local" | string;
+  readonly max_usd: number;
+}
+
+export interface LinearIntegrationStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly workspace: string;
+  readonly team: string;
+  readonly project: string;
+  readonly api_key_env: string;
+  readonly api_key_configured: boolean;
+  readonly scope_note: string;
+}
+
+export interface GitHubIssuesIntegrationStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly repo: string;
+  readonly token_env: string;
+  readonly token_configured: boolean;
+  readonly gh_cli_installed: boolean;
+  readonly gh_cli_authenticated: boolean;
+  readonly gh_account?: string;
+  readonly gh_scopes?: readonly string[];
+  readonly connection_mechanism: string;
+}
+
+export interface GitHubPRConnectionStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly repo: string;
+  readonly remote: string;
+  readonly remote_url?: string;
+  readonly default_base: string;
+  readonly token_env: string;
+  readonly token_configured: boolean;
+  readonly gh_cli_installed: boolean;
+  readonly gh_cli_authenticated: boolean;
+  readonly gh_account?: string;
+  readonly gh_scopes?: readonly string[];
+  readonly missing_workflow_scope: boolean;
+  readonly dry_run_default: boolean;
+  readonly auto_merge_allowed: boolean;
+  readonly human_publish_approval_required: boolean;
+  readonly protected_branches: readonly string[];
+}
+
+export interface SettingsResponse {
+  readonly orchestration: OrchestrationSettingsInfo;
+  readonly stages: readonly ModelStageConfig[];
+  readonly integrations: {
+    readonly issue_sources: {
+      readonly active_source: "linear" | "github_issues" | "both" | "manual" | string;
+      readonly linear: LinearIntegrationStatus;
+      readonly github_issues: GitHubIssuesIntegrationStatus;
+    };
+    readonly github_pr: GitHubPRConnectionStatus;
+  };
+  readonly persisted: boolean;
+  readonly updated_at?: string;
+}
+
+export interface UpdateStageInput {
+  readonly id: string;
+  readonly provider: ModelProviderKind;
+  readonly model: string;
+  readonly api_key_env: string;
+  readonly sandbox?: SandboxKind | "local";
+  readonly max_usd?: number;
+}
+
+export interface UpdateSettingsInput {
+  readonly stages?: readonly UpdateStageInput[];
+  readonly active_source?: "linear" | "github_issues" | "both" | "manual";
+  readonly linear?: {
+    readonly enabled?: boolean;
+    readonly workspace?: string;
+    readonly team?: string;
+    readonly project?: string;
+    readonly api_key_env?: string;
+  };
+  readonly github_issues?: {
+    readonly enabled?: boolean;
+    readonly repo?: string;
+    readonly token_env?: string;
+  };
+  readonly github_pr?: {
+    readonly enabled?: boolean;
+    readonly repo?: string;
+    readonly remote?: string;
+    readonly default_base?: string;
+    readonly token_env?: string;
+    readonly dry_run_default?: boolean;
+  };
+  readonly actor?: string;
+}
+
 export interface FraguaDesktopApi {
   getSidecarStatus(): Promise<SidecarStatus>;
   getDoctor(): Promise<DoctorResponse>;
@@ -736,4 +879,6 @@ export interface FraguaDesktopApi {
   publishTask(input: PublishTaskInput): Promise<PublishTaskResponse>;
   runBenchmark(input?: RunBenchmarkInput): Promise<BenchmarkResult>;
   pickDirectory(input?: PickDirectoryInput): Promise<PickDirectoryResponse>;
+  getSettings(): Promise<SettingsResponse>;
+  updateSettings(input: UpdateSettingsInput): Promise<SettingsResponse>;
 }

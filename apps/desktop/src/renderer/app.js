@@ -7,6 +7,7 @@ import { mountApprovalsStopPanel } from "./panels/approvals-stop.js";
 import { mountWorkbenchPanel } from "./panels/workbench.js";
 import { mountTimelineBenchmarkPanel } from "./panels/timeline-benchmark.js";
 import { mountCostTelemetryPanel } from "./panels/cost-telemetry.js";
+import { mountSettingsPanel } from "./panels/settings.js";
 import {
   buildCommandPaletteItems,
   filterCommandPaletteItems,
@@ -30,6 +31,7 @@ const elements = {
   approvalsStopRoot: document.getElementById("approvals-stop-panel-root"),
   timelineBenchmarkRoot: document.getElementById("timeline-benchmark-panel-root"),
   costTelemetryRoot: document.getElementById("cost-telemetry-panel-root"),
+  settingsRoot: document.getElementById("settings-panel-root"),
   lastRefresh: document.getElementById("last-refresh"),
   refreshBtn: document.getElementById("refresh-btn"),
   themeToggleBtn: document.getElementById("theme-toggle-btn"),
@@ -147,6 +149,8 @@ function navigateToView(targetView) {
     void costTelemetryPanel.refresh();
   } else if (targetView === "approvals-diff" && approvalsStopPanel) {
     void approvalsStopPanel.refresh();
+  } else if (targetView === "settings" && settingsPanel) {
+    void settingsPanel.refresh();
   }
 }
 
@@ -402,6 +406,10 @@ const costTelemetryPanel = elements.costTelemetryRoot
   ? mountCostTelemetryPanel(elements.costTelemetryRoot, bridge)
   : null;
 
+const settingsPanel = elements.settingsRoot
+  ? mountSettingsPanel(elements.settingsRoot, bridge)
+  : null;
+
 const timelineBenchmarkPanel = elements.timelineBenchmarkRoot
   ? mountTimelineBenchmarkPanel(elements.timelineBenchmarkRoot, bridge, {
       onBenchmarkCompleted(result) {
@@ -588,6 +596,7 @@ async function refreshAll() {
   await Promise.allSettled([
     hostTasksPanel ? hostTasksPanel.refresh() : Promise.resolve(),
     costTelemetryPanel ? costTelemetryPanel.refresh() : Promise.resolve(),
+    settingsPanel ? settingsPanel.refresh() : Promise.resolve(),
   ]);
 
   if (elements.lastRefresh) {

@@ -1,0 +1,151 @@
+.st-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.st-top-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.st-top-banner-copy {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.st-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.st-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.st-pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.st-pipe-step {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  background-color: var(--elevated);
+  border: 1.3px solid var(--line-strong);
+  box-shadow: 2px 2px 0 var(--shadow-ink);
+}
+
+.st-pipe-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.st-pipe-title {
+  font-size: 11.5px;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.st-pipe-boundary {
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.st-pipe-note {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.st-stage-table td {
+  vertical-align: middle;
+}
+
+.st-stage-name {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.st-stage-role {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.st-compact-input {
+  padding: 5px 7px;
+  font-size: 11.5px;
+}
+
+.st-usd-input {
+  width: 78px;
+}
+
+.st-conn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.st-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background-color: var(--paper-2);
+  border: 1.2px solid var(--line-strong);
+}
+
+.st-subcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-subcard-title {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.st-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.st-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background-color: var(--sheet);
+  border: 1.5px solid var(--stroke);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}

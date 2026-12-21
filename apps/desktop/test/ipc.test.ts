@@ -82,7 +82,7 @@ function createFakeIpcHarness() {
 }
 
 describe("IPC channel allowlist and handler registration", () => {
-  it("registers all 20 allowlisted channels and nothing else", () => {
+  it("registers all 22 allowlisted channels and nothing else", () => {
     const expectedChannels = [
       "fragua:sidecar:status",
       "fragua:doctor:get",
@@ -104,9 +104,11 @@ describe("IPC channel allowlist and handler registration", () => {
       "fragua:tasks:publish",
       "fragua:benchmark:run",
       "fragua:dialog:pickDirectory",
+      "fragua:settings:get",
+      "fragua:settings:update",
     ];
 
-    assert.equal(ALLOWED_IPC_CHANNELS.size, 20);
+    assert.equal(ALLOWED_IPC_CHANNELS.size, 22);
     assert.deepEqual([...ALLOWED_IPC_CHANNELS].sort(), [...expectedChannels].sort());
     assert.equal(isAllowedIpcChannel("fragua:doctor:get"), true);
     assert.equal(isAllowedIpcChannel("fragua:model:smoke"), true);
@@ -115,10 +117,12 @@ describe("IPC channel allowlist and handler registration", () => {
     assert.equal(isAllowedIpcChannel("fragua:tasks:publish"), true);
     assert.equal(isAllowedIpcChannel("fragua:benchmark:run"), true);
     assert.equal(isAllowedIpcChannel("fragua:dialog:pickDirectory"), true);
+    assert.equal(isAllowedIpcChannel("fragua:settings:get"), true);
+    assert.equal(isAllowedIpcChannel("fragua:settings:update"), true);
     assert.equal(isAllowedIpcChannel("fragua:shell:exec"), false);
 
     const { handlers } = createFakeIpcHarness();
-    assert.equal(handlers.size, 20);
+    assert.equal(handlers.size, 22);
     assert.deepEqual([...handlers.keys()].sort(), [...expectedChannels].sort());
   });
 
@@ -517,6 +521,36 @@ describe("IPC input validation and anti-self-approval enforcement", () => {
 
     const picked = await api.pickDirectory({ title: "Pick Workspace" });
     assert.deepEqual(picked, { canceled: true, path: null });
+
+    await api.getSettings();
+    await api.updateSettings({
+      active_source: "both",
+      stages: [
+        {
+          id: "implementation",
+          provider: "openai",
+          model: "gpt-5-mini",
+          api_key_env: "OPENAI_API_KEY",
+          sandbox: "lima",
+          max_usd: 10,
+        },
+      ],
+      linear: { enabled: true, workspace: "g-latam", team: "Smartie", project: "P-SMA-7", api_key_env: "LINEAR_API_KEY" },
+      github_issues: { enabled: true, repo: "g-latam/fragua", token_env: "GITHUB_TOKEN" },
+      github_pr: { enabled: true, repo: "g-latam/fragua", default_base: "main", token_env: "GITHUB_TOKEN", dry_run_default: true },
+    });
+    assert.equal(requests[4].method, "GET");
+    assert.equal(requests[4].path, "/api/v1/settings");
+    assert.equal(requests[5].method, "PUT");
+    assert.equal(requests[5].path, "/api/v1/settings");
+
+    await assert.rejects(
+      () =>
+        api.updateSettings({
+          linear: { api_key_env: "lin_api_rawsecret" },
+        }),
+      IpcValidationError,
+    );
   });
 });
 
@@ -537,7 +571,7 @@ describe("preload bridge trust boundary", () => {
     assert.ok(Object.isFrozen(api));
 
     const keys = Object.keys(api);
-    assert.equal(keys.length, 20);
+    assert.equal(keys.length, 22);
     for (const forbiddenKey of [
       "ipcRenderer",
       "invoke",

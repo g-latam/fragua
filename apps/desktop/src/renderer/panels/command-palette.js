@@ -4,6 +4,7 @@ export const STUDIO_VIEWS = Object.freeze([
   { id: "approvals-diff", code: "03", label: "Approvals & Diff", keywords: "plan approve sha stop kill switch" },
   { id: "timeline-benchmark", code: "04", label: "Timeline & Benchmark", keywords: "audit events benchmark sma-158" },
   { id: "cost-telemetry", code: "05", label: "Cost & Telemetry", keywords: "budget gauge usd energy report export" },
+  { id: "settings", code: "06", label: "Settings", keywords: "orchestration framework models linear github issues pr connections" },
 ]);
 
 export function buildCommandPaletteItems(context = {}) {

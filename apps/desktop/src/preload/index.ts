@@ -27,6 +27,7 @@ import {
   type RunBenchmarkInput,
   type RunTaskInput,
   type RunTaskResponse,
+  type SettingsResponse,
   type SidecarStatus,
   type StopReport,
   type StopTaskInput,
@@ -34,6 +35,7 @@ import {
   type TaskDetailResponse,
   type TaskListResponse,
   type TelemetryReport,
+  type UpdateSettingsInput,
 } from "../shared/ipc.ts";
 
 export interface IpcRendererLike {
@@ -107,6 +109,10 @@ export function createPreloadApi(ipcRenderer: IpcRendererLike): FraguaDesktopApi
       invokeAllowlisted<BenchmarkResult>(ipcRenderer, IPC_CHANNELS.BENCHMARK_RUN, input),
     pickDirectory: (input?: PickDirectoryInput) =>
       invokeAllowlisted<PickDirectoryResponse>(ipcRenderer, IPC_CHANNELS.DIALOG_PICK_DIRECTORY, input),
+    getSettings: () =>
+      invokeAllowlisted<SettingsResponse>(ipcRenderer, IPC_CHANNELS.SETTINGS_GET),
+    updateSettings: (input: UpdateSettingsInput) =>
+      invokeAllowlisted<SettingsResponse>(ipcRenderer, IPC_CHANNELS.SETTINGS_UPDATE, input),
   };
 
   return Object.freeze(api);

@@ -343,7 +343,7 @@ describe("GUI-07 Tactile Neo-Editorial theme tokens, Cmd+K Command Palette, and 
   });
 
   it("builds and filters Cmd+K command palette items across views, projects, tasks, and quick actions", () => {
-    assert.equal(STUDIO_VIEWS.length, 5);
+    assert.equal(STUDIO_VIEWS.length, 6);
     const items = buildCommandPaletteItems({
       projects: [{ id: "fragua-core", task_count: 2 }],
       tasks: [

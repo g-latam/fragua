@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="./panels/workbench.css" />
     <link rel="stylesheet" href="./panels/timeline-benchmark.css" />
     <link rel="stylesheet" href="./panels/cost-telemetry.css" />
+    <link rel="stylesheet" href="./panels/settings.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -52,6 +53,10 @@
             <button type="button" class="nav-item" data-view="cost-telemetry">
               <span class="nav-code">05</span>
               <span class="nav-label">Cost &amp; Telemetry</span>
+            </button>
+            <button type="button" class="nav-item" data-view="settings">
+              <span class="nav-code">06</span>
+              <span class="nav-label">Settings</span>
             </button>
           </nav>
         </div>
@@ -113,7 +118,7 @@
               <span>Sandbox + Context Isolation</span>
             </div>
             <p class="trust-caption">
-              Zero renderer network access (<code>connect-src 'none'</code>). 20 allowlisted IPC
+              Zero renderer network access (<code>connect-src 'none'</code>). 22 allowlisted IPC
               channels route through main.
             </p>
           </div>
@@ -176,6 +181,10 @@
 
             <section id="view-cost-telemetry" class="view-panel" data-panel="cost-telemetry">
               <div id="cost-telemetry-panel-root"></div>
+            </section>
+
+            <section id="view-settings" class="view-panel" data-panel="settings">
+              <div id="settings-panel-root"></div>
             </section>
           </main>
         </section>
