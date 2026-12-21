@@ -1,0 +1,86 @@
+.ct-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ct-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ct-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ct-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ct-gauge-track {
+  position: relative;
+  width: 100%;
+  height: 18px;
+  border-radius: 999px;
+  background-color: var(--code-bg);
+  border: 1.5px solid var(--stroke);
+  overflow: hidden;
+}
+
+.ct-gauge-fill {
+  height: 100%;
+  width: 0;
+  transition: width 0.25s ease;
+}
+
+.ct-fill-ok {
+  background-color: var(--green-3);
+}
+
+.ct-fill-warn {
+  background-color: var(--rust);
+}
+
+.ct-fill-danger {
+  background-color: var(--danger-ink);
+}
+
+.ct-marker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ct-export-notice {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background-color: var(--green-tile);
+  border: 1px solid var(--green-tile-line);
+  color: var(--green-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ct-disclosures {
+  list-style: disc;
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ct-disclosure-item {
+  line-height: 1.45;
+}

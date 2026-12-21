@@ -1,0 +1,133 @@
+.tb-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tb-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.tb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tb-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tb-filter-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tb-event-list,
+.tb-attempt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tb-event-item,
+.tb-attempt-item {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background-color: var(--elevated);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tb-event-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.tb-event-type {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.tb-event-meta {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.tb-payload-pre {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background-color: var(--code-bg);
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+  line-height: 1.4;
+  max-height: 120px;
+  overflow: auto;
+  color: var(--ink-2);
+}
+
+.tb-attempt-meta {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tb-catalog-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tb-catalog-special {
+  background-color: var(--violet-tile);
+  border-color: var(--violet-tile-line);
+  color: var(--violet-ink);
+  font-weight: 700;
+}
+
+.tb-bench-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tb-verdict-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 1080px) {
+  .tb-split {
+    grid-template-columns: 1fr;
+  }
+
+  .tb-bench-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .tb-filter-row,
+  .tb-bench-controls {
+    grid-template-columns: 1fr;
+  }
+}
