@@ -1157,3 +1157,103 @@ func TestWorkbenchEndpoints_ErrorMappingsAndHelpers(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkbenchEndpoints_DiffBindToTaskAndFullLifecycle(t *testing.T) {
+	srv, store, _ := newWorkbenchTestServer(t, nil)
+	seedApprovedTaskForRun(t, store, "fragua", "FLOW-1")
+	h := srv.Handler()
+
+	// 1. Model smoke exposes ok=true and top-level input_tokens/output_tokens alongside usage.
+	smokeRec := doAPIRequest(h, http.MethodPost, "/api/v1/model/smoke", []byte(`{"provider":"mock"}`), nil)
+	if smokeRec.Code != http.StatusOK {
+		t.Fatalf("model/smoke status = %d, want 200; body=%s", smokeRec.Code, smokeRec.Body.String())
+	}
+	var smokeResp ModelSmokeResponse
+	if err := json.Unmarshal(smokeRec.Body.Bytes(), &smokeResp); err != nil {
+		t.Fatalf("unmarshal smoke: %v", err)
+	}
+	if !smokeResp.OK || smokeResp.InputTokens <= 0 || smokeResp.OutputTokens <= 0 {
+		t.Fatalf("smokeResp = %+v, want ok=true and positive input/output tokens", smokeResp)
+	}
+
+	// 2. Run mock worker on the approved task.
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("# Fragua\n"), 0o600); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	runBody, _ := json.Marshal(map[string]any{
+		"workspace": ws,
+		"provider":  "mock",
+		"sandbox":   "mock",
+	})
+	runRec := doAPIRequest(h, http.MethodPost, "/api/v1/projects/fragua/tasks/FLOW-1/run", runBody, nil)
+	if runRec.Code != http.StatusOK {
+		t.Fatalf("tasks/run status = %d, want 200; body=%s", runRec.Code, runRec.Body.String())
+	}
+
+	// 3. Package & bind diff onto FLOW-1 so diff_sha, head_sha, and redacted artifact persist.
+	baseDir := t.TempDir()
+	headDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(baseDir, "app.ts"), []byte("export const v = 1;\n"), 0o600); err != nil {
+		t.Fatalf("write base: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(headDir, "app.ts"), []byte("export const v = 2;\n"), 0o600); err != nil {
+		t.Fatalf("write head: %v", err)
+	}
+	diffBody, _ := json.Marshal(map[string]any{
+		"base_dir":     baseDir,
+		"head_dir":     headDir,
+		"project_id":   "fragua",
+		"task_id":      "FLOW-1",
+		"bind_to_task": true,
+	})
+	diffRec := doAPIRequest(h, http.MethodPost, "/api/v1/diff", diffBody, nil)
+	if diffRec.Code != http.StatusOK {
+		t.Fatalf("diff bind status = %d, want 200; body=%s", diffRec.Code, diffRec.Body.String())
+	}
+	var diffResp DiffResponse
+	if err := json.Unmarshal(diffRec.Body.Bytes(), &diffResp); err != nil {
+		t.Fatalf("unmarshal diff: %v", err)
+	}
+	if !diffResp.BoundToTask || diffResp.DiffSHA == "" || len(diffResp.HeadSHA) != 40 || diffResp.TotalBytes <= 0 {
+		t.Fatalf("diffResp = %+v, want bound_to_task=true with diff_sha, 40-char head_sha, total_bytes>0", diffResp)
+	}
+
+	// 4. Approve publish with the bound SHAs and dry-run publish PR.
+	apprBody, _ := json.Marshal(map[string]any{
+		"approver":   "seto",
+		"actor_type": "human",
+		"diff_sha":   diffResp.DiffSHA,
+		"head_sha":   diffResp.HeadSHA,
+		"decision":   "approved",
+		"reason":     "Reviewed diff in Studio",
+	})
+	apprRec := doAPIRequest(h, http.MethodPost, "/api/v1/projects/fragua/tasks/FLOW-1/approvals/publish", apprBody, func(req *http.Request) {
+		req.Header.Set("X-Fragua-Actor-Type", "human")
+	})
+	if apprRec.Code != http.StatusCreated {
+		t.Fatalf("approve publish status = %d, want 201; body=%s", apprRec.Code, apprRec.Body.String())
+	}
+
+	pubBody, _ := json.Marshal(map[string]any{
+		"repo":       "g-latam/fragua",
+		"base":       "main",
+		"head":       "fragua/flow-1",
+		"title":      "feat: flow-1 dry run",
+		"diff_sha":   diffResp.DiffSHA,
+		"head_sha":   diffResp.HeadSHA,
+		"dry_run":    true,
+		"collect_ci": true,
+	})
+	pubRec := doAPIRequest(h, http.MethodPost, "/api/v1/projects/fragua/tasks/FLOW-1/publish", pubBody, nil)
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("publish status = %d, want 200; body=%s", pubRec.Code, pubRec.Body.String())
+	}
+	var pubResp PublishTaskResponse
+	if err := json.Unmarshal(pubRec.Body.Bytes(), &pubResp); err != nil {
+		t.Fatalf("unmarshal publish: %v", err)
+	}
+	if pubResp.Base != "main" || pubResp.Head != "fragua/flow-1" || !pubResp.DryRun {
+		t.Fatalf("pubResp = %+v, want base=main head=fragua/flow-1 dry_run=true", pubResp)
+	}
+}

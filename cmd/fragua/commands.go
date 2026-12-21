@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -1011,6 +1012,9 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	resolvedTasksDir := resolveExistingBenchmarkDir(*tasksDir, app.getenv("FRAGUA_TASKS_DIR"), *manifestPath, benchmark.DefaultTasksDir)
+	resolvedRepoDir := resolveExistingBenchmarkDir(*repoDir, app.getenv("FRAGUA_REPO_DIR"), *manifestPath, benchmark.DefaultRepoDir)
+
 	srvCfg := api.ServerConfig{
 		Addr:              *addr,
 		Auth:              authCfg,
@@ -1025,8 +1029,8 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		Getenv:            app.getenv,
 		HTTPClient:        app.httpClient,
 		BenchmarkVerifier: app.benchmarkVerifier,
-		DefaultTasksDir:   *tasksDir,
-		DefaultRepoDir:    *repoDir,
+		DefaultTasksDir:   resolvedTasksDir,
+		DefaultRepoDir:    resolvedRepoDir,
 	}
 	if app.modelProvider != nil {
 		srvCfg.ModelProviderFactory = func(api.ModelProviderRequest) (model.Provider, error) {
@@ -1067,4 +1071,45 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func resolveExistingBenchmarkDir(flagVal, envVal, manifestPath, defaultRel string) string {
+	candidates := make([]string, 0, 6)
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" && trimmed != defaultRel {
+		return trimmed
+	}
+	if trimmed := strings.TrimSpace(envVal); trimmed != "" {
+		candidates = append(candidates, trimmed)
+	}
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" {
+		candidates = append(candidates, trimmed)
+	}
+	if m := strings.TrimSpace(manifestPath); m != "" {
+		absManifest, err := filepath.Abs(m)
+		if err == nil {
+			// Manifest is typically <repo>/infra/lima/factory.yaml
+			repoCandidate := filepath.Dir(filepath.Dir(filepath.Dir(absManifest)))
+			candidates = append(candidates, filepath.Join(repoCandidate, defaultRel))
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		dir := cwd
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(dir, defaultRel))
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			return cand
+		}
+	}
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" {
+		return trimmed
+	}
+	return defaultRel
 }

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -98,11 +99,14 @@ type ModelSmokeLedgerStatus struct {
 
 // ModelSmokeResponse is returned by POST /api/v1/model/smoke.
 type ModelSmokeResponse struct {
+	OK                  bool                   `json:"ok"`
 	Provider            string                 `json:"provider"`
 	Model               string                 `json:"model"`
 	FinishReason        model.FinishReason     `json:"finish_reason"`
 	ToolCalls           []model.ToolCall       `json:"tool_calls"`
 	Usage               model.Usage            `json:"usage"`
+	InputTokens         int                    `json:"input_tokens"`
+	OutputTokens        int                    `json:"output_tokens"`
 	TotalTokens         int                    `json:"total_tokens"`
 	CostUSD             model.CostUSD          `json:"cost_usd"`
 	SecretGuardVerified bool                   `json:"secret_guard_verified"`
@@ -111,8 +115,12 @@ type ModelSmokeResponse struct {
 
 // DiffRequest is the strict JSON request for POST /api/v1/diff.
 type DiffRequest struct {
-	BaseDir string `json:"base_dir"`
-	HeadDir string `json:"head_dir"`
+	BaseDir    string          `json:"base_dir"`
+	HeadDir    string          `json:"head_dir"`
+	ProjectID  state.ProjectID `json:"project_id,omitempty"`
+	TaskID     state.TaskID    `json:"task_id,omitempty"`
+	HeadSHA    string          `json:"head_sha,omitempty"`
+	BindToTask bool            `json:"bind_to_task,omitempty"`
 }
 
 // DiffFileEntry describes one file difference in POST /api/v1/diff responses.
@@ -135,10 +143,13 @@ type DiffArtifactSummary struct {
 
 // DiffResponse is returned by POST /api/v1/diff.
 type DiffResponse struct {
-	DiffSHA  string              `json:"diff_sha"`
-	Files    []DiffFileEntry     `json:"files"`
-	Patch    string              `json:"patch"`
-	Artifact DiffArtifactSummary `json:"artifact"`
+	DiffSHA     string              `json:"diff_sha"`
+	HeadSHA     string              `json:"head_sha,omitempty"`
+	BoundToTask bool                `json:"bound_to_task,omitempty"`
+	TotalBytes  int64               `json:"total_bytes"`
+	Files       []DiffFileEntry     `json:"files"`
+	Patch       string              `json:"patch"`
+	Artifact    DiffArtifactSummary `json:"artifact"`
 }
 
 // RunTaskRequest is the strict JSON request for POST /api/v1/projects/{projectID}/tasks/{taskID}/run.
@@ -193,6 +204,8 @@ type PublishTaskResponse struct {
 	TaskID    state.TaskID         `json:"task_id"`
 	AttemptID state.AttemptID      `json:"attempt_id"`
 	Repo      string               `json:"repo"`
+	Base      string               `json:"base"`
+	Head      string               `json:"head"`
 	Branch    string               `json:"branch"`
 	PRNumber  int                  `json:"pr_number"`
 	PRURL     string               `json:"pr_url"`
@@ -270,10 +283,14 @@ func (s *Server) handleModelSmoke(w http.ResponseWriter, r *http.Request) {
 	}
 
 	inPrice := defaultInputPriceUSD
+	outPrice := defaultOutputPriceUSD
+	if providerName == "mock" {
+		inPrice = 0
+		outPrice = 0
+	}
 	if req.InputPrice != nil {
 		inPrice = *req.InputPrice
 	}
-	outPrice := defaultOutputPriceUSD
 	if req.OutputPrice != nil {
 		outPrice = *req.OutputPrice
 	}
@@ -399,11 +416,14 @@ func (s *Server) handleModelSmoke(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, ModelSmokeResponse{
+		OK:                  true,
 		Provider:            resp.Provider,
 		Model:               resp.Model,
 		FinishReason:        resp.FinishReason,
 		ToolCalls:           toolCalls,
 		Usage:               resp.Usage,
+		InputTokens:         resp.Usage.InputTokens,
+		OutputTokens:        resp.Usage.OutputTokens,
 		TotalTokens:         resp.Usage.TotalTokens(),
 		CostUSD:             resp.Cost,
 		SecretGuardVerified: secretGuardVerified,
@@ -435,6 +455,31 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.BindToTask {
+		if req.ProjectID == "" || req.TaskID == "" {
+			writeJSONError(w, http.StatusBadRequest, "invalid_diff_request", "project_id and task_id are required when bind_to_task is true")
+			return
+		}
+		if err := req.ProjectID.Validate(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_identifier", err.Error())
+			return
+		}
+		if err := req.TaskID.Validate(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_identifier", err.Error())
+			return
+		}
+		if cleanHead := strings.TrimSpace(req.HeadSHA); cleanHead != "" {
+			if err := publisher.ValidateCommitSHA(cleanHead); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "invalid_head_sha", err.Error())
+				return
+			}
+		}
+		if _, err := s.store.GetTask(req.ProjectID, req.TaskID); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+	}
+
 	pkg, err := publisher.PackageWorkspaceDiff(baseDir, headDir, sandbox.DefaultTransferLimits())
 	if err != nil {
 		if errors.Is(err, publisher.ErrSecretInDiff) {
@@ -448,6 +493,28 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, http.StatusInternalServerError, "diff_error", err.Error())
 		return
+	}
+
+	resolvedHeadSHA := resolveDiffHeadSHA(r.Context(), headDir, strings.TrimSpace(req.HeadSHA), pkg.DiffSHA)
+	boundToTask := false
+	if req.BindToTask {
+		actor := ActorFromContext(r.Context())
+		if actor == "" {
+			actor = "api-diff"
+		}
+		if _, err := s.store.UpdateTaskSHAs(req.ProjectID, req.TaskID, "", pkg.DiffSHA, resolvedHeadSHA, actor); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		art := pkg.Artifact
+		if art.Path == "" {
+			art.Path = filepath.Join(headDir, string(art.ID)+".diff")
+		}
+		if _, err := s.store.AttachArtifact(req.ProjectID, req.TaskID, art, actor); err != nil && !errors.Is(err, state.ErrDuplicateRecord) {
+			writeStoreError(w, err)
+			return
+		}
+		boundToTask = true
 	}
 
 	files := make([]DiffFileEntry, 0, len(pkg.Changes))
@@ -465,9 +532,12 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	patchPreview := capPatchPreview(pkg.Patch, maxDiffPatchPreviewCap)
 
 	writeJSON(w, http.StatusOK, DiffResponse{
-		DiffSHA: pkg.DiffSHA,
-		Files:   files,
-		Patch:   patchPreview,
+		DiffSHA:     pkg.DiffSHA,
+		HeadSHA:     resolvedHeadSHA,
+		BoundToTask: boundToTask,
+		TotalBytes:  pkg.Artifact.SizeBytes,
+		Files:       files,
+		Patch:       patchPreview,
 		Artifact: DiffArtifactSummary{
 			Name:      string(pkg.Artifact.ID),
 			Kind:      pkg.Artifact.Kind,
@@ -476,6 +546,31 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 			Redacted:  pkg.Artifact.Redacted,
 		},
 	})
+}
+
+func resolveDiffHeadSHA(ctx context.Context, headDir, requestedHeadSHA, diffSHA string) string {
+	if requestedHeadSHA != "" {
+		return requestedHeadSHA
+	}
+	if headDir != "" {
+		cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(cmdCtx, "git", "-C", headDir, "rev-parse", "HEAD").Output()
+		if err == nil {
+			candidate := strings.TrimSpace(string(out))
+			if publisher.ValidateCommitSHA(candidate) == nil {
+				return candidate
+			}
+		}
+	}
+	// Deterministic 40-hex commit-shaped fallback for non-git isolated directories.
+	if len(diffSHA) >= 40 {
+		candidate := strings.ToLower(diffSHA[:40])
+		if publisher.ValidateCommitSHA(candidate) == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
@@ -596,10 +691,14 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	runInPrice, runOutPrice := defaultInputPriceUSD, defaultOutputPriceUSD
+	if providerName == "mock" {
+		runInPrice, runOutPrice = 0, 0
+	}
 	pricing := model.PricingTable{
 		modelID: {
-			InputPerMillionUSD:  defaultInputPriceUSD,
-			OutputPerMillionUSD: defaultOutputPriceUSD,
+			InputPerMillionUSD:  runInPrice,
+			OutputPerMillionUSD: runOutPrice,
 		},
 	}
 	ledger, err := model.NewLedger(model.BudgetPolicy{
@@ -820,6 +919,8 @@ func (s *Server) handlePublishTask(w http.ResponseWriter, r *http.Request) {
 		TaskID:    taskID,
 		AttemptID: attemptID,
 		Repo:      cleanRepo,
+		Base:      cleanBase,
+		Head:      pubRes.PR.HeadBranch,
 		Branch:    pubRes.PR.HeadBranch,
 		PRNumber:  pubRes.PR.Number,
 		PRURL:     pubRes.PR.URL,
