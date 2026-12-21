@@ -600,7 +600,10 @@ export function registerIpcHandlers(
       "POST",
       `/api/v1/projects/${pid}/tasks/${tid}/run`,
       payload,
-      actor !== undefined ? { actor } : undefined,
+      {
+        timeoutMs: 120_000,
+        ...(actor !== undefined ? { actor } : {}),
+      },
     );
   });
 
@@ -683,12 +686,25 @@ export function registerIpcHandlers(
       ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
     };
 
-    return sidecar.request<BenchmarkResult>(
-      "POST",
-      "/api/v1/benchmark/run",
-      payload,
-      actor !== undefined ? { actor } : undefined,
-    );
+    return sidecar
+      .request<BenchmarkResult | { readonly result?: BenchmarkResult; readonly markdown?: string }>(
+        "POST",
+        "/api/v1/benchmark/run",
+        payload,
+        {
+          timeoutMs: 300_000,
+          ...(actor !== undefined ? { actor } : {}),
+        },
+      )
+      .then((raw) => {
+        if (raw && typeof raw === "object" && "result" in raw && raw.result && typeof raw.result === "object") {
+          return {
+            ...raw.result,
+            ...(typeof raw.markdown === "string" ? { markdown: raw.markdown } : {}),
+          } as BenchmarkResult;
+        }
+        return raw as BenchmarkResult;
+      });
   });
 
   return Object.freeze(registered);
