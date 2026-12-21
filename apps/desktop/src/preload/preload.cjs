@@ -24,6 +24,7 @@ const CHANNELS = Object.freeze({
   TASKS_RUN: "fragua:tasks:run",
   TASKS_PUBLISH: "fragua:tasks:publish",
   BENCHMARK_RUN: "fragua:benchmark:run",
+  DIALOG_PICK_DIRECTORY: "fragua:dialog:pickDirectory",
 });
 
 const ALLOWED = new Set(Object.values(CHANNELS));
@@ -56,6 +57,7 @@ const fraguaApi = Object.freeze({
   runTask: (input) => invokeAllowlisted(CHANNELS.TASKS_RUN, input),
   publishTask: (input) => invokeAllowlisted(CHANNELS.TASKS_PUBLISH, input),
   runBenchmark: (input) => invokeAllowlisted(CHANNELS.BENCHMARK_RUN, input),
+  pickDirectory: (input) => invokeAllowlisted(CHANNELS.DIALOG_PICK_DIRECTORY, input),
 });
 
 contextBridge.exposeInMainWorld("fragua", fraguaApi);

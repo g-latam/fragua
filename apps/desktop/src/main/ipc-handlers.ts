@@ -11,6 +11,8 @@ import {
   type IpcChannel,
   type ModelProviderKind,
   type ModelSmokeResponse,
+  type PickDirectoryInput,
+  type PickDirectoryResponse,
   type ProjectListResponse,
   type PublishTaskResponse,
   type ReconcileResponse,
@@ -61,6 +63,10 @@ export interface SidecarClientLike {
     options?: SidecarRequestOptions,
   ): Promise<T>;
 }
+
+export type DirectoryPickerFn = (
+  input: PickDirectoryInput,
+) => Promise<PickDirectoryResponse>;
 
 export class IpcValidationError extends Error {
   readonly code: string;
@@ -298,6 +304,7 @@ function validateBranchName(value: unknown, field: string): string {
 export function registerIpcHandlers(
   ipcMain: IpcMainLike,
   sidecar: SidecarClientLike,
+  pickDirectoryFn?: DirectoryPickerFn,
 ): readonly IpcChannel[] {
   const registered: IpcChannel[] = [];
 
@@ -528,11 +535,14 @@ export function registerIpcHandlers(
     const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
     const actor = validateOptionalActor(input.actor, "actor");
 
+    const effectiveMaxUsd =
+      (provider === undefined || provider === "mock") && maxUsd === 0 ? undefined : maxUsd;
+
     const payload: Record<string, unknown> = {
       ...(provider !== undefined ? { provider } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(prompt !== undefined ? { prompt } : {}),
-      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(effectiveMaxUsd !== undefined ? { max_usd: effectiveMaxUsd } : {}),
       ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
     };
 
@@ -549,11 +559,19 @@ export function registerIpcHandlers(
     rejectRawSecretFields(input);
     const baseDir = validateCleanPath(input.base_dir, "base_dir", true)!;
     const headDir = validateCleanPath(input.head_dir, "head_dir", true)!;
+    const pid = validateOptionalIdentifier(input.project_id, "project_id");
+    const tid = validateOptionalIdentifier(input.task_id, "task_id");
+    const headSha = validateOptionalString(input.head_sha, "head_sha", 128);
+    const bindToTask = validateOptionalBoolean(input.bind_to_task, "bind_to_task");
     const actor = validateOptionalActor(input.actor, "actor");
 
     const payload: Record<string, unknown> = {
       base_dir: baseDir,
       head_dir: headDir,
+      ...(pid !== undefined ? { project_id: pid } : {}),
+      ...(tid !== undefined ? { task_id: tid } : {}),
+      ...(headSha !== undefined ? { head_sha: headSha } : {}),
+      ...(bindToTask !== undefined ? { bind_to_task: bindToTask } : {}),
     };
 
     return sidecar.request<DiffPackageResponse>(
@@ -585,6 +603,9 @@ export function registerIpcHandlers(
     const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
     const actor = validateOptionalActor(input.actor, "actor");
 
+    const effectiveMaxUsd =
+      (provider === undefined || provider === "mock") && maxUsd === 0 ? undefined : maxUsd;
+
     const payload: Record<string, unknown> = {
       workspace,
       ...(prompt !== undefined ? { prompt } : {}),
@@ -592,7 +613,7 @@ export function registerIpcHandlers(
       ...(model !== undefined ? { model } : {}),
       ...(sandbox !== undefined ? { sandbox } : {}),
       ...(maxSteps !== undefined ? { max_steps: maxSteps } : {}),
-      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(effectiveMaxUsd !== undefined ? { max_usd: effectiveMaxUsd } : {}),
       ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
     };
 
@@ -674,12 +695,15 @@ export function registerIpcHandlers(
     const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
     const actor = validateOptionalActor(input.actor, "actor");
 
+    const effectiveMaxUsd =
+      (provider === undefined || provider === "mock") && maxUsd === 0 ? undefined : maxUsd;
+
     const payload: Record<string, unknown> = {
       ...(pid !== undefined ? { project_id: pid } : {}),
       ...(provider !== undefined ? { provider } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(sandbox !== undefined ? { sandbox } : {}),
-      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(effectiveMaxUsd !== undefined ? { max_usd: effectiveMaxUsd } : {}),
       ...(maxCorrections !== undefined ? { max_corrections: maxCorrections } : {}),
       ...(tasksDir !== undefined ? { tasks_dir: tasksDir } : {}),
       ...(repoDir !== undefined ? { repo_dir: repoDir } : {}),
@@ -705,6 +729,19 @@ export function registerIpcHandlers(
         }
         return raw as BenchmarkResult;
       });
+  });
+
+  bind(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, async (rawInput) => {
+    const input = rawInput === undefined ? {} : assertRecord(rawInput, "input");
+    const title = validateOptionalString(input.title, "title", 128);
+    const defaultPath = validateCleanPath(input.defaultPath, "defaultPath", false);
+    if (!pickDirectoryFn) {
+      return { canceled: true, path: null } satisfies PickDirectoryResponse;
+    }
+    return pickDirectoryFn({
+      ...(title !== undefined ? { title } : {}),
+      ...(defaultPath !== undefined ? { defaultPath } : {}),
+    });
   });
 
   return Object.freeze(registered);

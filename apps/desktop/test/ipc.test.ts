@@ -82,7 +82,7 @@ function createFakeIpcHarness() {
 }
 
 describe("IPC channel allowlist and handler registration", () => {
-  it("registers all 19 allowlisted channels and nothing else", () => {
+  it("registers all 20 allowlisted channels and nothing else", () => {
     const expectedChannels = [
       "fragua:sidecar:status",
       "fragua:doctor:get",
@@ -103,9 +103,10 @@ describe("IPC channel allowlist and handler registration", () => {
       "fragua:tasks:run",
       "fragua:tasks:publish",
       "fragua:benchmark:run",
+      "fragua:dialog:pickDirectory",
     ];
 
-    assert.equal(ALLOWED_IPC_CHANNELS.size, 19);
+    assert.equal(ALLOWED_IPC_CHANNELS.size, 20);
     assert.deepEqual([...ALLOWED_IPC_CHANNELS].sort(), [...expectedChannels].sort());
     assert.equal(isAllowedIpcChannel("fragua:doctor:get"), true);
     assert.equal(isAllowedIpcChannel("fragua:model:smoke"), true);
@@ -113,10 +114,11 @@ describe("IPC channel allowlist and handler registration", () => {
     assert.equal(isAllowedIpcChannel("fragua:tasks:run"), true);
     assert.equal(isAllowedIpcChannel("fragua:tasks:publish"), true);
     assert.equal(isAllowedIpcChannel("fragua:benchmark:run"), true);
+    assert.equal(isAllowedIpcChannel("fragua:dialog:pickDirectory"), true);
     assert.equal(isAllowedIpcChannel("fragua:shell:exec"), false);
 
     const { handlers } = createFakeIpcHarness();
-    assert.equal(handlers.size, 19);
+    assert.equal(handlers.size, 20);
     assert.deepEqual([...handlers.keys()].sort(), [...expectedChannels].sort());
   });
 
@@ -479,6 +481,43 @@ describe("IPC input validation and anti-self-approval enforcement", () => {
 
     assert.equal(requests.length, 0, "no rejected GUI-08 call should hit sidecar");
   });
+
+  it("omits max_usd=0 on mock smoke/run/benchmark calls and forwards diff bind_to_task and pickDirectory", async () => {
+    const { api, requests } = createFakeIpcHarness();
+
+    await api.runModelSmoke({ provider: "mock", max_usd: 0 });
+    await api.runTask({
+      project_id: "demo",
+      task_id: "t1",
+      workspace: "/tmp/ws",
+      provider: "mock",
+      sandbox: "mock",
+      max_usd: 0,
+    });
+    await api.runBenchmark({ provider: "mock", sandbox: "mock", max_usd: 0 });
+    await api.packageDiff({
+      base_dir: "/tmp/base",
+      head_dir: "/tmp/head",
+      project_id: "demo",
+      task_id: "t1",
+      bind_to_task: true,
+    });
+
+    assert.equal(requests.length, 4);
+    assert.equal("max_usd" in (requests[0].body as Record<string, unknown>), false);
+    assert.equal("max_usd" in (requests[1].body as Record<string, unknown>), false);
+    assert.equal("max_usd" in (requests[2].body as Record<string, unknown>), false);
+    assert.deepEqual(requests[3].body, {
+      base_dir: "/tmp/base",
+      head_dir: "/tmp/head",
+      project_id: "demo",
+      task_id: "t1",
+      bind_to_task: true,
+    });
+
+    const picked = await api.pickDirectory({ title: "Pick Workspace" });
+    assert.deepEqual(picked, { canceled: true, path: null });
+  });
 });
 
 describe("preload bridge trust boundary", () => {
@@ -498,7 +537,7 @@ describe("preload bridge trust boundary", () => {
     assert.ok(Object.isFrozen(api));
 
     const keys = Object.keys(api);
-    assert.equal(keys.length, 19);
+    assert.equal(keys.length, 20);
     for (const forbiddenKey of [
       "ipcRenderer",
       "invoke",

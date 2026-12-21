@@ -141,6 +141,13 @@ function navigateToView(targetView) {
   for (const panel of panels) {
     panel.classList.toggle("is-visible", panel.getAttribute("data-panel") === targetView);
   }
+  if (targetView === "timeline-benchmark" && timelineBenchmarkPanel) {
+    void timelineBenchmarkPanel.refresh();
+  } else if (targetView === "cost-telemetry" && costTelemetryPanel) {
+    void costTelemetryPanel.refresh();
+  } else if (targetView === "approvals-diff" && approvalsStopPanel) {
+    void approvalsStopPanel.refresh();
+  }
 }
 
 // ===========================================================================
@@ -349,6 +356,21 @@ const bridge = window.fragua ?? null;
 const approvalsStopPanel = elements.approvalsStopRoot
   ? mountApprovalsStopPanel(elements.approvalsStopRoot, bridge, {
       defaultActor: "desktop-operator",
+      onTaskUpdated(updatedTask) {
+        if (!updatedTask || !updatedTask.project_id || !updatedTask.id) {
+          return;
+        }
+        renderInspector(updatedTask.project_id, updatedTask);
+        if (workbenchPanel) {
+          workbenchPanel.setTask(updatedTask.project_id, updatedTask);
+        }
+        if (hostTasksPanel) {
+          void hostTasksPanel.controller.selectProject(updatedTask.project_id, updatedTask.id);
+        }
+        if (timelineBenchmarkPanel) {
+          void timelineBenchmarkPanel.refresh();
+        }
+      },
     })
   : null;
 
@@ -356,7 +378,7 @@ const workbenchPanel = elements.workbenchRoot
   ? mountWorkbenchPanel(elements.workbenchRoot, bridge, {
       onTaskMutated(projectId, taskId) {
         if (hostTasksPanel) {
-          void hostTasksPanel.controller.selectTask(projectId, taskId);
+          void hostTasksPanel.controller.selectProject(projectId, taskId);
         }
         if (timelineBenchmarkPanel) {
           void timelineBenchmarkPanel.refresh();
@@ -364,6 +386,14 @@ const workbenchPanel = elements.workbenchRoot
         if (costTelemetryPanel) {
           void costTelemetryPanel.refresh();
         }
+      },
+      onTelemetryMutated() {
+        if (costTelemetryPanel) {
+          void costTelemetryPanel.refresh();
+        }
+      },
+      onNavigateToApprovals() {
+        navigateToView("approvals-diff");
       },
     })
   : null;
@@ -540,6 +570,9 @@ async function refreshAll() {
   try {
     const status = await bridge.getSidecarStatus();
     renderSidecarStatus(status);
+    if (workbenchPanel && status?.workspaceDefaults) {
+      workbenchPanel.setWorkspaceDefaults(status.workspaceDefaults);
+    }
   } catch (err) {
     renderSidecarStatus({
       state: "error",

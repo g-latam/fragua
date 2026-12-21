@@ -59,6 +59,22 @@
   font-size: 12px;
 }
 
+.wb-path-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.wb-path-row .wb-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wb-path-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .wb-input:focus {
   outline: none;
   border-color: var(--stroke);

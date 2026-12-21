@@ -18,6 +18,7 @@ export const IPC_CHANNELS = Object.freeze({
   TASKS_RUN: "fragua:tasks:run",
   TASKS_PUBLISH: "fragua:tasks:publish",
   BENCHMARK_RUN: "fragua:benchmark:run",
+  DIALOG_PICK_DIRECTORY: "fragua:dialog:pickDirectory",
 } as const);
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -32,6 +33,24 @@ export function isAllowedIpcChannel(channel: string): channel is IpcChannel {
 
 export type SidecarState = "stopped" | "starting" | "running" | "stopping" | "error";
 
+export interface WorkspaceDefaults {
+  readonly workspaceDir?: string;
+  readonly diffBaseDir?: string;
+  readonly diffHeadDir?: string;
+  readonly tasksDir?: string;
+  readonly repoDir?: string;
+}
+
+export interface PickDirectoryInput {
+  readonly title?: string;
+  readonly defaultPath?: string;
+}
+
+export interface PickDirectoryResponse {
+  readonly canceled: boolean;
+  readonly path: string | null;
+}
+
 export interface SidecarStatus {
   readonly state: SidecarState;
   readonly addr: string | null;
@@ -40,6 +59,7 @@ export interface SidecarStatus {
   readonly lastError: string | null;
   readonly loopbackOnly: true;
   readonly tokenExposed: false;
+  readonly workspaceDefaults?: WorkspaceDefaults;
 }
 
 export interface HealthResponse {
@@ -483,13 +503,18 @@ export interface ModelLedgerSummary {
 }
 
 export interface ModelSmokeResponse {
-  readonly ok: boolean;
+  readonly ok?: boolean;
   readonly provider: ModelProviderKind | string;
   readonly model: string;
   readonly output_text?: string;
   readonly tool_calls?: readonly ModelToolCallSummary[];
-  readonly input_tokens: number;
-  readonly output_tokens: number;
+  readonly usage?: {
+    readonly input_tokens?: number;
+    readonly output_tokens?: number;
+  };
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly total_tokens?: number;
   readonly cost_usd: number;
   readonly secret_guard_verified: boolean;
   readonly ledger?: ModelLedgerSummary;
@@ -500,7 +525,19 @@ export interface ModelSmokeResponse {
 export interface DiffPackageInput {
   readonly base_dir: string;
   readonly head_dir: string;
+  readonly project_id?: string;
+  readonly task_id?: string;
+  readonly head_sha?: string;
+  readonly bind_to_task?: boolean;
   readonly actor?: string;
+}
+
+export interface DiffFileEntry {
+  readonly path: string;
+  readonly status: "added" | "modified" | "deleted" | string;
+  readonly binary?: boolean;
+  readonly additions?: number;
+  readonly deletions?: number;
 }
 
 export interface DiffFileChange {
@@ -515,14 +552,17 @@ export interface DiffFileChange {
 }
 
 export interface DiffPackageResponse {
-  readonly changes: readonly DiffFileChange[];
+  readonly changes?: readonly DiffFileChange[];
+  readonly files?: readonly DiffFileEntry[];
   readonly added?: readonly string[];
   readonly modified?: readonly string[];
   readonly deleted?: readonly string[];
   readonly patch: string;
   readonly diff_sha: string;
-  readonly total_bytes: number;
-  readonly artifact: Artifact;
+  readonly head_sha?: string;
+  readonly bound_to_task?: boolean;
+  readonly total_bytes?: number;
+  readonly artifact: Partial<Artifact> & { readonly name?: string };
 }
 
 export interface RunTaskInput {
@@ -545,8 +585,9 @@ export interface RunTaskResponse {
   readonly attempt_id: string;
   readonly execution_status: ExecutionStatus;
   readonly steps: number;
-  readonly input_tokens: number;
-  readonly output_tokens: number;
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly total_tokens?: number;
   readonly cost_usd: number;
   readonly summary: string;
   readonly diff_sha?: string;
@@ -694,4 +735,5 @@ export interface FraguaDesktopApi {
   runTask(input: RunTaskInput): Promise<RunTaskResponse>;
   publishTask(input: PublishTaskInput): Promise<PublishTaskResponse>;
   runBenchmark(input?: RunBenchmarkInput): Promise<BenchmarkResult>;
+  pickDirectory(input?: PickDirectoryInput): Promise<PickDirectoryResponse>;
 }

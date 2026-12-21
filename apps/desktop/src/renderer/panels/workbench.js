@@ -152,6 +152,9 @@ export function createWorkbenchController(api, options = {}) {
     try {
       const result = await api.runModelSmoke(payload);
       setState({ smokeRunning: false, smokeResult: result, smokeError: null });
+      if (typeof options.onTelemetryMutated === "function") {
+        options.onTelemetryMutated();
+      }
       return { ok: true, result };
     } catch (err) {
       const error = sanitizeError(err);
@@ -276,10 +279,31 @@ export function createWorkbenchController(api, options = {}) {
       return { ok: false, error };
     }
 
+    const projectId = trimString(input.project_id) || state.projectId;
+    const taskId = trimString(input.task_id) || state.taskId;
+    const bindToTask = Boolean(input.bind_to_task && projectId && taskId);
+    const headSha = trimString(input.head_sha);
+
+    const payload = {
+      base_dir: baseDir,
+      head_dir: headDir,
+      ...(bindToTask ? { project_id: projectId, task_id: taskId, bind_to_task: true } : {}),
+      ...(bindToTask && headSha ? { head_sha: headSha } : {}),
+    };
+
     setState({ diffRunning: true, diffError: null, copiedDiffSha: false });
     try {
-      const result = await api.packageDiff({ base_dir: baseDir, head_dir: headDir });
-      setState({ diffRunning: false, diffResult: result, diffError: null });
+      const result = await api.packageDiff(payload);
+      setState({
+        diffRunning: false,
+        diffResult: result,
+        diffError: null,
+        ...(result?.diff_sha ? { publishPrefillDiffSha: result.diff_sha } : {}),
+        ...(result?.head_sha ? { publishPrefillHeadSha: result.head_sha } : {}),
+      });
+      if (result?.bound_to_task && projectId && taskId && typeof options.onTaskMutated === "function") {
+        options.onTaskMutated(projectId, taskId);
+      }
       return { ok: true, result };
     } catch (err) {
       const error = sanitizeError(err);
@@ -528,10 +552,28 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
   const runForm = makeEl(doc, "form", "wb-form");
   const runWsField = makeEl(doc, "label", "wb-field");
   runWsField.appendChild(makeEl(doc, "span", "wb-label", "Workspace Directory"));
+  const runWsRow = makeEl(doc, "div", "wb-path-row");
   const runWsInput = makeEl(doc, "input", "wb-input");
   runWsInput.placeholder = "/path/to/isolated-workspace";
   runWsInput.setAttribute("data-testid", "wb-run-workspace");
-  runWsField.appendChild(runWsInput);
+  const runWsBrowseBtn = makeEl(doc, "button", "btn-ghost btn-sm", "Browse…");
+  runWsBrowseBtn.type = "button";
+  runWsBrowseBtn.setAttribute("data-testid", "wb-run-workspace-browse");
+  runWsBrowseBtn.addEventListener("click", () => {
+    if (!api || typeof api.pickDirectory !== "function") {
+      return;
+    }
+    void api
+      .pickDirectory({ title: "Select Worker Workspace Directory", defaultPath: runWsInput.value || undefined })
+      .then((res) => {
+        if (res && !res.canceled && res.path) {
+          runWsInput.value = res.path;
+        }
+      });
+  });
+  runWsRow.appendChild(runWsInput);
+  runWsRow.appendChild(runWsBrowseBtn);
+  runWsField.appendChild(runWsRow);
   runForm.appendChild(runWsField);
 
   const runPromptField = makeEl(doc, "label", "wb-field");
@@ -651,20 +693,67 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
 
   const baseDirField = makeEl(doc, "label", "wb-field");
   baseDirField.appendChild(makeEl(doc, "span", "wb-label", "Base Directory"));
+  const baseDirRow = makeEl(doc, "div", "wb-path-row");
   const baseDirInput = makeEl(doc, "input", "wb-input");
   baseDirInput.placeholder = "/path/to/base";
   baseDirInput.setAttribute("data-testid", "wb-diff-base");
-  baseDirField.appendChild(baseDirInput);
+  const baseDirBrowseBtn = makeEl(doc, "button", "btn-ghost btn-sm", "Browse…");
+  baseDirBrowseBtn.type = "button";
+  baseDirBrowseBtn.setAttribute("data-testid", "wb-diff-base-browse");
+  baseDirBrowseBtn.addEventListener("click", () => {
+    if (!api || typeof api.pickDirectory !== "function") {
+      return;
+    }
+    void api
+      .pickDirectory({ title: "Select Base Directory", defaultPath: baseDirInput.value || undefined })
+      .then((res) => {
+        if (res && !res.canceled && res.path) {
+          baseDirInput.value = res.path;
+        }
+      });
+  });
+  baseDirRow.appendChild(baseDirInput);
+  baseDirRow.appendChild(baseDirBrowseBtn);
+  baseDirField.appendChild(baseDirRow);
   diffRow.appendChild(baseDirField);
 
   const headDirField = makeEl(doc, "label", "wb-field");
   headDirField.appendChild(makeEl(doc, "span", "wb-label", "Head Directory"));
+  const headDirRow = makeEl(doc, "div", "wb-path-row");
   const headDirInput = makeEl(doc, "input", "wb-input");
   headDirInput.placeholder = "/path/to/head";
   headDirInput.setAttribute("data-testid", "wb-diff-head");
-  headDirField.appendChild(headDirInput);
+  const headDirBrowseBtn = makeEl(doc, "button", "btn-ghost btn-sm", "Browse…");
+  headDirBrowseBtn.type = "button";
+  headDirBrowseBtn.setAttribute("data-testid", "wb-diff-head-browse");
+  headDirBrowseBtn.addEventListener("click", () => {
+    if (!api || typeof api.pickDirectory !== "function") {
+      return;
+    }
+    void api
+      .pickDirectory({ title: "Select Head Directory", defaultPath: headDirInput.value || undefined })
+      .then((res) => {
+        if (res && !res.canceled && res.path) {
+          headDirInput.value = res.path;
+        }
+      });
+  });
+  headDirRow.appendChild(headDirInput);
+  headDirRow.appendChild(headDirBrowseBtn);
+  headDirField.appendChild(headDirRow);
   diffRow.appendChild(headDirField);
   diffForm.appendChild(diffRow);
+
+  const diffBindLabel = makeEl(doc, "label", "wb-inline-check");
+  const diffBindCheck = makeEl(doc, "input", "wb-checkbox");
+  diffBindCheck.type = "checkbox";
+  diffBindCheck.checked = true;
+  diffBindCheck.setAttribute("data-testid", "wb-diff-bind-task");
+  diffBindLabel.appendChild(diffBindCheck);
+  diffBindLabel.appendChild(
+    makeEl(doc, "span", "", "Bind diff_sha, head_sha & redacted artifact to selected task (enables Publish Approval)"),
+  );
+  diffForm.appendChild(diffBindLabel);
 
   const diffSubmitBtn = makeEl(doc, "button", "btn-pop", "Package Deterministic Diff");
   diffSubmitBtn.type = "submit";
@@ -880,6 +969,7 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
     void controller.packageDiff({
       base_dir: baseDirInput.value,
       head_dir: headDirInput.value,
+      bind_to_task: diffBindCheck.checked,
     });
   });
 
@@ -916,13 +1006,17 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
       return;
     }
 
+    const smokePassed = res.ok !== false;
+    const inTokens = res.input_tokens ?? res.usage?.input_tokens ?? 0;
+    const outTokens = res.output_tokens ?? res.usage?.output_tokens ?? 0;
+
     const badgeRow = makeEl(doc, "div", "wb-badge-row");
     badgeRow.appendChild(
       makeEl(
         doc,
         "span",
-        `status-badge ${res.ok ? "status-ok" : "status-err"}`,
-        res.ok ? "Smoke OK" : "Smoke Failed",
+        `status-badge ${smokePassed ? "status-ok" : "status-err"}`,
+        smokePassed ? "Smoke OK" : "Smoke Failed",
       ),
     );
     badgeRow.appendChild(
@@ -937,12 +1031,7 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
 
     const dl = makeEl(doc, "dl", "kv-dotted");
     addDottedRow(doc, dl, "Provider / Model", `${res.provider} / ${res.model}`);
-    addDottedRow(
-      doc,
-      dl,
-      "Tokens (in / out)",
-      `${res.input_tokens ?? 0} / ${res.output_tokens ?? 0}`,
-    );
+    addDottedRow(doc, dl, "Tokens (in / out)", `${inTokens} / ${outTokens}`);
     addDottedRow(doc, dl, "Cost USD", formatUsd(res.cost_usd));
     if (res.ledger) {
       addDottedRow(
@@ -991,10 +1080,20 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
     }
 
     clearNode(runOutputEl);
+    if (snap.runError && /plan/i.test(snap.runError) && typeof options.onNavigateToApprovals === "function") {
+      const jumpBtn = makeEl(doc, "button", "btn-ghost btn-sm", "Open Approvals & Diff to Approve Plan →");
+      jumpBtn.type = "button";
+      jumpBtn.addEventListener("click", () => options.onNavigateToApprovals());
+      runOutputEl.appendChild(jumpBtn);
+    }
+
     const res = snap.runResult;
     if (!res) {
       return;
     }
+
+    const hasSplitTokens = typeof res.input_tokens === "number" || typeof res.output_tokens === "number";
+    const totalTokens = res.total_tokens ?? (res.input_tokens ?? 0) + (res.output_tokens ?? 0);
 
     const dl = makeEl(doc, "dl", "kv-dotted");
     addDottedRow(doc, dl, "Attempt ID", res.attempt_id || "—");
@@ -1003,10 +1102,16 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
     addDottedRow(
       doc,
       dl,
-      "Tokens (in / out)",
-      `${res.input_tokens ?? 0} / ${res.output_tokens ?? 0}`,
+      hasSplitTokens ? "Tokens (in / out)" : "Total Tokens",
+      hasSplitTokens ? `${res.input_tokens ?? 0} / ${res.output_tokens ?? 0}` : String(totalTokens),
     );
     addDottedRow(doc, dl, "Cost USD", formatUsd(res.cost_usd));
+    if (res.diff_sha) {
+      addDottedRow(doc, dl, "Bound diff_sha", res.diff_sha);
+    }
+    if (res.head_sha) {
+      addDottedRow(doc, dl, "Bound head_sha", res.head_sha);
+    }
     runOutputEl.appendChild(dl);
 
     if (res.summary) {
@@ -1052,34 +1157,62 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
     useBtn.addEventListener("click", () => {
       controller.applyDiffShaToPublish(res.diff_sha);
       pubDiffShaInput.value = res.diff_sha;
+      if (res.head_sha) {
+        pubHeadShaInput.value = res.head_sha;
+      }
     });
 
     shaActions.appendChild(copyBtn);
     shaActions.appendChild(useBtn);
+    if (res.bound_to_task && typeof options.onNavigateToApprovals === "function") {
+      const goApproveBtn = makeEl(doc, "button", "btn-ghost btn-sm", "Approve Publish →");
+      goApproveBtn.type = "button";
+      goApproveBtn.setAttribute("data-testid", "wb-diff-go-approve");
+      goApproveBtn.addEventListener("click", () => options.onNavigateToApprovals());
+      shaActions.appendChild(goApproveBtn);
+    }
     shaBar.appendChild(shaActions);
     diffOutputEl.appendChild(shaBar);
 
+    if (res.bound_to_task) {
+      const boundRow = makeEl(doc, "div", "wb-badge-row");
+      boundRow.appendChild(makeEl(doc, "span", "status-badge status-ok", "Bound to Task"));
+      if (res.head_sha) {
+        boundRow.appendChild(makeEl(doc, "span", "mono-chip", `head_sha: ${res.head_sha.slice(0, 12)}…`));
+      }
+      diffOutputEl.appendChild(boundRow);
+    }
+
     if (res.artifact) {
       const artDl = makeEl(doc, "dl", "kv-dotted");
-      addDottedRow(doc, artDl, "Artifact ID", res.artifact.id || "—");
+      addDottedRow(doc, artDl, "Artifact ID", res.artifact.name || res.artifact.id || "—");
       addDottedRow(doc, artDl, "Redacted", res.artifact.redacted ? "true (verified)" : "false");
       addDottedRow(doc, artDl, "Total Bytes", `${res.total_bytes ?? res.artifact.size_bytes ?? 0} B`);
       diffOutputEl.appendChild(artDl);
     }
 
-    const changes = Array.isArray(res.changes) ? res.changes : [];
-    if (changes.length > 0) {
+    const rawEntries = Array.isArray(res.changes)
+      ? res.changes
+      : Array.isArray(res.files)
+        ? res.files
+        : [];
+    if (rawEntries.length > 0) {
       const list = makeEl(doc, "ul", "wb-mini-list");
-      for (const chg of changes) {
+      for (const chg of rawEntries) {
+        const kind = chg.kind || chg.status || "modified";
         const li = makeEl(doc, "li", "wb-mini-item");
-        const symbol = chg.kind === "added" ? "+" : chg.kind === "deleted" ? "-" : "~";
+        const symbol = kind === "added" ? "+" : kind === "deleted" ? "-" : "~";
         const badgeClass =
-          chg.kind === "added" ? "chg--add" : chg.kind === "deleted" ? "chg--del" : "chg--mod";
+          kind === "added" ? "chg--add" : kind === "deleted" ? "chg--del" : "chg--mod";
         const left = makeEl(doc, "span", "wb-chg-left");
         left.appendChild(makeEl(doc, "span", `chg-badge ${badgeClass}`, symbol));
         left.appendChild(makeEl(doc, "span", "mono", chg.path));
         li.appendChild(left);
-        li.appendChild(makeEl(doc, "span", "mono-chip", chg.kind));
+        const statText =
+          typeof chg.additions === "number" || typeof chg.deletions === "number"
+            ? `${kind} (+${chg.additions ?? 0}/-${chg.deletions ?? 0})`
+            : kind;
+        li.appendChild(makeEl(doc, "span", "mono-chip", statText));
         list.appendChild(li);
       }
       diffOutputEl.appendChild(list);
@@ -1130,7 +1263,9 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
     pubOutputEl.appendChild(badgeRow);
 
     const dl = makeEl(doc, "dl", "kv-dotted");
-    addDottedRow(doc, dl, "Repository", `${res.repo} (${res.base} <- ${res.head})`);
+    const baseBranch = res.base || pubBaseInput.value || "main";
+    const headBranch = res.head || res.branch || pubHeadInput.value || "—";
+    addDottedRow(doc, dl, "Repository", `${res.repo} (${baseBranch} <- ${headBranch})`);
     if (res.pr_url) {
       addDottedRow(doc, dl, "PR Location", res.pr_url);
     }
@@ -1176,15 +1311,42 @@ export function mountWorkbenchPanel(rootEl, api, options = {}) {
 
   return {
     controller,
+    setWorkspaceDefaults(defaults) {
+      if (!defaults || typeof defaults !== "object") {
+        return;
+      }
+      if (defaults.workspaceDir && !runWsInput.value) {
+        runWsInput.value = defaults.workspaceDir;
+      }
+      if (defaults.diffBaseDir && !baseDirInput.value) {
+        baseDirInput.value = defaults.diffBaseDir;
+      }
+      if (defaults.diffHeadDir && !headDirInput.value) {
+        headDirInput.value = defaults.diffHeadDir;
+      }
+    },
     setTask(projectId, taskDetail) {
+      const prevTaskId = controller.getState().taskId;
+      const nextTaskId = taskDetail?.id ? String(taskDetail.id) : null;
+      const taskChanged = prevTaskId !== nextTaskId;
       controller.setTask(projectId, taskDetail);
       if (taskDetail?.diff_sha) {
         pubDiffShaInput.value = taskDetail.diff_sha;
+      } else if (taskChanged) {
+        pubDiffShaInput.value = "";
       }
       if (taskDetail?.head_sha) {
         pubHeadShaInput.value = taskDetail.head_sha;
+      } else if (taskChanged) {
+        pubHeadShaInput.value = "";
       }
-      if (taskDetail?.title && !pubTitleInput.value) {
+      if (!pubRepoInput.value) {
+        pubRepoInput.value = "g-latam/fragua";
+      }
+      if (nextTaskId && (taskChanged || !pubHeadInput.value)) {
+        pubHeadInput.value = `fragua/${nextTaskId.toLowerCase()}`;
+      }
+      if (taskDetail?.title && (taskChanged || !pubTitleInput.value)) {
         pubTitleInput.value = taskDetail.title;
       }
     },

@@ -13,6 +13,8 @@ import {
   type IpcChannel,
   type ModelSmokeInput,
   type ModelSmokeResponse,
+  type PickDirectoryInput,
+  type PickDirectoryResponse,
   type PlanApprovalInput,
   type ProjectListResponse,
   type PublishApprovalInput,
@@ -103,6 +105,8 @@ export function createPreloadApi(ipcRenderer: IpcRendererLike): FraguaDesktopApi
       invokeAllowlisted<PublishTaskResponse>(ipcRenderer, IPC_CHANNELS.TASKS_PUBLISH, input),
     runBenchmark: (input?: RunBenchmarkInput) =>
       invokeAllowlisted<BenchmarkResult>(ipcRenderer, IPC_CHANNELS.BENCHMARK_RUN, input),
+    pickDirectory: (input?: PickDirectoryInput) =>
+      invokeAllowlisted<PickDirectoryResponse>(ipcRenderer, IPC_CHANNELS.DIALOG_PICK_DIRECTORY, input),
   };
 
   return Object.freeze(api);

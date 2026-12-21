@@ -364,6 +364,124 @@ describe("GUI-07 Tactile Neo-Editorial theme tokens, Cmd+K Command Palette, and 
     assert.equal(filteredTask[0]?.id, "task:fragua-core:B01");
   });
 
+  it("renders Go-native smoke (usage), run (total_tokens), diff (files + bind_to_task), and publish (branch) responses cleanly", async () => {
+    const doc = new FakeDocument();
+    const root = doc.createElement("div");
+    const mutated: string[] = [];
+    const telemetryHits: number[] = [];
+
+    const api = {
+      async runModelSmoke() {
+        return {
+          provider: "mock",
+          model: "mock-phase0",
+          usage: { input_tokens: 42, output_tokens: 18 },
+          total_tokens: 60,
+          cost_usd: 0,
+          secret_guard_verified: true,
+          tool_calls: [{ id: "c1", name: "read_file" }],
+        };
+      },
+      async runTask() {
+        return {
+          project_id: "fragua-demo",
+          task_id: "task-01",
+          attempt_id: "att-1",
+          execution_status: "completed",
+          steps: 2,
+          total_tokens: 144,
+          cost_usd: 0,
+          summary: "Bounded mock run complete",
+        };
+      },
+      async packageDiff(payload: Record<string, unknown>) {
+        assert.equal(payload.bind_to_task, true);
+        assert.equal(payload.project_id, "fragua-demo");
+        assert.equal(payload.task_id, "task-01");
+        return {
+          diff_sha: "c".repeat(64),
+          head_sha: "d".repeat(40),
+          bound_to_task: true,
+          total_bytes: 256,
+          files: [{ path: "src/app.ts", status: "modified", binary: false, additions: 4, deletions: 1 }],
+          patch: "--- a/src/app.ts\n+++ b/src/app.ts\n",
+          artifact: { name: "diff-cccccc", kind: "diff", sha256: "c".repeat(64), size_bytes: 256, redacted: true },
+        };
+      },
+      async publishTask() {
+        return {
+          project_id: "fragua-demo",
+          task_id: "task-01",
+          repo: "g-latam/fragua",
+          branch: "fragua/task-01",
+          pr_number: 1,
+          pr_url: "https://github.com/g-latam/fragua/pull/1",
+          diff_sha: "c".repeat(64),
+          head_sha: "d".repeat(40),
+          dry_run: true,
+          ci_status: "pending",
+        };
+      },
+      async pickDirectory() {
+        return { canceled: false, path: "/tmp/picked-dir" };
+      },
+    };
+
+    const panel = mountWorkbenchPanel(root, api, {
+      documentRef: doc,
+      onTaskMutated(pid: string, tid: string) {
+        mutated.push(`${pid}/${tid}`);
+      },
+      onTelemetryMutated() {
+        telemetryHits.push(1);
+      },
+    });
+
+    panel.setWorkspaceDefaults({
+      workspaceDir: "/tmp/ws",
+      diffBaseDir: "/tmp/base",
+      diffHeadDir: "/tmp/head",
+    });
+    panel.setTask("fragua-demo", { id: "task-01", title: "Verify parity" });
+
+    const smokeRes = await panel.controller.runModelSmoke({ provider: "mock", max_usd: 0 });
+    assert.equal(smokeRes.ok, true);
+    assert.equal(telemetryHits.length, 1);
+
+    const runRes = await panel.controller.runTask({ workspace: "/tmp/ws", provider: "mock", sandbox: "mock" });
+    assert.equal(runRes.ok, true);
+
+    const diffRes = await panel.controller.packageDiff({
+      base_dir: "/tmp/base",
+      head_dir: "/tmp/head",
+      bind_to_task: true,
+    });
+    assert.equal(diffRes.ok, true);
+
+    const pubRes = await panel.controller.publishTask({
+      repo: "g-latam/fragua",
+      base: "main",
+      head: "fragua/task-01",
+      title: "Verify parity",
+      diff_sha: "c".repeat(64),
+      head_sha: "d".repeat(40),
+      dry_run: true,
+      collect_ci: true,
+    });
+    assert.equal(pubRes.ok, true);
+
+    const renderedText = root.textContent;
+    assert.match(renderedText, /Smoke OK/);
+    assert.match(renderedText, /42 \/ 18/);
+    assert.match(renderedText, /144/);
+    assert.match(renderedText, /Bound to Task/);
+    assert.match(renderedText, /src\/app\.ts/);
+    assert.match(renderedText, /\(\+4\/-1\)/);
+    assert.match(renderedText, /g-latam\/fragua \(main <- fragua\/task-01\)/);
+    assert.ok(mutated.length >= 3);
+    panel.destroy();
+  });
+
   it("verifies zero placeholders in index.html and zero innerHTML/eval/console.*/external URLs across ALL renderer files", () => {
     const html = readFileSync(resolve(rendererDir, "index.html"), "utf8");
     assert.equal(html.includes("placeholder-copy"), false, "no placeholder sections may remain in index.html");
