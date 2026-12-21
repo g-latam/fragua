@@ -296,7 +296,7 @@ describe("desktop main bootstrap wiring", () => {
     assert.doesNotThrow(() => validateWindowSecurity(windowWebPrefs));
     assert.deepEqual(windowOpenResult, { action: "deny" });
     assert.deepEqual(capturedHeaders?.["Content-Security-Policy"], [DEFAULT_CSP]);
-    assert.equal(ipcChannels.length, 14);
+    assert.equal(ipcChannels.length, 19);
     assert.deepEqual(loadedFiles, ["/opt/fragua/src/renderer/index.html"]);
     assert.equal(sidecar.getStatus().state, "running");
 

@@ -4,12 +4,19 @@ import {
   type Approval,
   type ApprovalDecision,
   type ApprovalStatusResponse,
+  type BenchmarkResult,
+  type DiffPackageResponse,
   type DoctorResponse,
   type EventListResponse,
   type IpcChannel,
+  type ModelProviderKind,
+  type ModelSmokeResponse,
   type ProjectListResponse,
+  type PublishTaskResponse,
   type ReconcileResponse,
   type RecordPlanResponse,
+  type RunTaskResponse,
+  type SandboxKind,
   type SidecarStatus,
   type StopReport,
   type Task,
@@ -20,8 +27,26 @@ import {
 import type { HttpMethod, SidecarRequestOptions } from "./sidecar.ts";
 
 export const IDENTIFIER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/;
+export const ENV_VAR_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const REPO_PATTERN = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 const MAX_TEXT_LENGTH = 8_192;
 const MAX_ACTOR_LENGTH = 128;
+const MAX_PATH_LENGTH = 1_024;
+const MAX_SMOKE_USD = 1.0;
+const MAX_RUN_USD = 100.0;
+const MAX_BENCHMARK_USD = 350.0;
+const FORBIDDEN_RAW_SECRET_FIELDS = new Set([
+  "api_key",
+  "apikey",
+  "token",
+  "auth_token",
+  "bearer_token",
+  "github_token",
+  "openai_api_key",
+  "secret",
+  "password",
+  "authorization",
+]);
 
 export interface IpcMainLike {
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
@@ -166,6 +191,108 @@ function validateOptionalNonNegativeNumber(value: unknown, field: string): numbe
     throw new IpcValidationError("INVALID_NUMBER", field, `${field} must be a finite non-negative number`);
   }
   return value;
+}
+
+function rejectRawSecretFields(input: Record<string, unknown>): void {
+  for (const key of Object.keys(input)) {
+    const normalized = key.trim().toLowerCase();
+    if (FORBIDDEN_RAW_SECRET_FIELDS.has(normalized)) {
+      throw new IpcValidationError(
+        "FORBIDDEN_RAW_SECRET",
+        key,
+        `raw credential field '${key}' is forbidden; pass an env var name (api_key_env/token_env) instead`,
+      );
+    }
+  }
+}
+
+export function validateOptionalEnvVarName(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === "") {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new IpcValidationError("INVALID_ENV_VAR", field, `${field} must be an environment variable name`);
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return undefined;
+  }
+  if (hasControlChars(trimmed) || !ENV_VAR_NAME_PATTERN.test(trimmed)) {
+    throw new IpcValidationError(
+      "INVALID_ENV_VAR",
+      field,
+      `${field} must be an env var name matching ^[A-Z_][A-Z0-9_]{0,63}$ (raw keys/tokens are forbidden)`,
+    );
+  }
+  return trimmed;
+}
+
+function validateOptionalProvider(value: unknown): ModelProviderKind | undefined {
+  if (value === undefined || value === "") {
+    return undefined;
+  }
+  if (value !== "mock" && value !== "openai") {
+    throw new IpcValidationError("INVALID_PROVIDER", "provider", "provider must be 'mock' or 'openai'");
+  }
+  return value;
+}
+
+function validateOptionalSandbox(value: unknown): SandboxKind | undefined {
+  if (value === undefined || value === "") {
+    return undefined;
+  }
+  if (value !== "mock" && value !== "lima") {
+    throw new IpcValidationError("INVALID_SANDBOX", "sandbox", "sandbox must be 'mock' or 'lima'");
+  }
+  return value;
+}
+
+function validateOptionalUsdCap(value: unknown, field: string, maxAllowed: number): number | undefined {
+  const num = validateOptionalNonNegativeNumber(value, field);
+  if (num !== undefined && num > maxAllowed) {
+    throw new IpcValidationError(
+      "USD_CAP_EXCEEDED",
+      field,
+      `${field} must be <= ${maxAllowed.toFixed(2)} USD`,
+    );
+  }
+  return num;
+}
+
+function validateOptionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new IpcValidationError("INVALID_BOOLEAN", field, `${field} must be a boolean`);
+  }
+  return value;
+}
+
+function validateCleanPath(value: unknown, field: string, required: boolean): string | undefined {
+  const str = required
+    ? validateRequiredString(value, field, MAX_PATH_LENGTH)
+    : validateOptionalString(value, field, MAX_PATH_LENGTH);
+  if (str !== undefined && hasControlChars(str)) {
+    throw new IpcValidationError("INVALID_PATH", field, `${field} must not contain control characters`);
+  }
+  return str;
+}
+
+function validateRepo(value: unknown): string {
+  const repo = validateRequiredString(value, "repo", 256);
+  if (hasControlChars(repo) || repo.includes("..") || !REPO_PATTERN.test(repo)) {
+    throw new IpcValidationError("INVALID_REPO", "repo", "repo must match owner/repo without traversal");
+  }
+  return repo;
+}
+
+function validateBranchName(value: unknown, field: string): string {
+  const branch = validateRequiredString(value, field, 256);
+  if (hasControlChars(branch) || branch.includes("..") || /\s/.test(branch)) {
+    throw new IpcValidationError("INVALID_BRANCH", field, `${field} must be a valid git branch name`);
+  }
+  return branch;
 }
 
 export function registerIpcHandlers(
@@ -390,6 +517,179 @@ export function registerIpcHandlers(
   bind(IPC_CHANNELS.TELEMETRY_REPORT, () =>
     sidecar.request<TelemetryReport>("GET", "/api/v1/telemetry/report"),
   );
+
+  bind(IPC_CHANNELS.MODEL_SMOKE, (rawInput) => {
+    const input = rawInput === undefined ? {} : assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const provider = validateOptionalProvider(input.provider);
+    const model = validateOptionalString(input.model, "model", 128);
+    const prompt = validateOptionalString(input.prompt, "prompt");
+    const maxUsd = validateOptionalUsdCap(input.max_usd, "max_usd", MAX_SMOKE_USD);
+    const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {
+      ...(provider !== undefined ? { provider } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
+    };
+
+    return sidecar.request<ModelSmokeResponse>(
+      "POST",
+      "/api/v1/model/smoke",
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
+  });
+
+  bind(IPC_CHANNELS.DIFF_PACKAGE, (rawInput) => {
+    const input = assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const baseDir = validateCleanPath(input.base_dir, "base_dir", true)!;
+    const headDir = validateCleanPath(input.head_dir, "head_dir", true)!;
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {
+      base_dir: baseDir,
+      head_dir: headDir,
+    };
+
+    return sidecar.request<DiffPackageResponse>(
+      "POST",
+      "/api/v1/diff",
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
+  });
+
+  bind(IPC_CHANNELS.TASKS_RUN, (rawInput) => {
+    const input = assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const pid = validateIdentifier(input.project_id, "project_id");
+    const tid = validateIdentifier(input.task_id, "task_id");
+    const workspace = validateCleanPath(input.workspace, "workspace", true)!;
+    const prompt = validateOptionalString(input.prompt, "prompt");
+    const provider = validateOptionalProvider(input.provider);
+    const model = validateOptionalString(input.model, "model", 128);
+    const sandbox = validateOptionalSandbox(input.sandbox);
+    let maxSteps: number | undefined;
+    if (input.max_steps !== undefined) {
+      maxSteps = validatePositiveInteger(input.max_steps, "max_steps");
+      if (maxSteps > 100) {
+        throw new IpcValidationError("MAX_STEPS_EXCEEDED", "max_steps", "max_steps must be <= 100");
+      }
+    }
+    const maxUsd = validateOptionalUsdCap(input.max_usd, "max_usd", MAX_RUN_USD);
+    const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {
+      workspace,
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(maxSteps !== undefined ? { max_steps: maxSteps } : {}),
+      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
+    };
+
+    return sidecar.request<RunTaskResponse>(
+      "POST",
+      `/api/v1/projects/${pid}/tasks/${tid}/run`,
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
+  });
+
+  bind(IPC_CHANNELS.TASKS_PUBLISH, (rawInput) => {
+    const input = assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const pid = validateIdentifier(input.project_id, "project_id");
+    const tid = validateIdentifier(input.task_id, "task_id");
+    const repo = validateRepo(input.repo);
+    const base = validateBranchName(input.base, "base");
+    const head = validateBranchName(input.head, "head");
+    const title = validateRequiredString(input.title, "title", 256);
+    const body = validateOptionalString(input.body, "body");
+    const diffSha = validateRequiredString(input.diff_sha, "diff_sha", 128);
+    const headSha = validateRequiredString(input.head_sha, "head_sha", 128);
+    const dryRun = validateOptionalBoolean(input.dry_run, "dry_run");
+    const collectCi = validateOptionalBoolean(input.collect_ci, "collect_ci");
+    const tokenEnv = validateOptionalEnvVarName(input.token_env, "token_env");
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {
+      repo,
+      base,
+      head,
+      title,
+      ...(body !== undefined ? { body } : {}),
+      diff_sha: diffSha,
+      head_sha: headSha,
+      ...(dryRun !== undefined ? { dry_run: dryRun } : {}),
+      ...(collectCi !== undefined ? { collect_ci: collectCi } : {}),
+      ...(tokenEnv !== undefined ? { token_env: tokenEnv } : {}),
+    };
+
+    return sidecar.request<PublishTaskResponse>(
+      "POST",
+      `/api/v1/projects/${pid}/tasks/${tid}/publish`,
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
+  });
+
+  bind(IPC_CHANNELS.BENCHMARK_RUN, (rawInput) => {
+    const input = rawInput === undefined ? {} : assertRecord(rawInput, "input");
+    rejectRawSecretFields(input);
+    const pid = validateOptionalIdentifier(input.project_id, "project_id");
+    const provider = validateOptionalProvider(input.provider);
+    const model = validateOptionalString(input.model, "model", 128);
+    const sandbox = validateOptionalSandbox(input.sandbox);
+    const maxUsd = validateOptionalUsdCap(input.max_usd, "max_usd", MAX_BENCHMARK_USD);
+    let maxCorrections: number | undefined;
+    if (input.max_corrections !== undefined) {
+      if (
+        typeof input.max_corrections !== "number" ||
+        !Number.isInteger(input.max_corrections) ||
+        input.max_corrections < 0 ||
+        input.max_corrections > 2
+      ) {
+        throw new IpcValidationError(
+          "INVALID_MAX_CORRECTIONS",
+          "max_corrections",
+          "max_corrections must be an integer between 0 and 2",
+        );
+      }
+      maxCorrections = input.max_corrections;
+    }
+    const tasksDir = validateCleanPath(input.tasks_dir, "tasks_dir", false);
+    const repoDir = validateCleanPath(input.repo_dir, "repo_dir", false);
+    const apiKeyEnv = validateOptionalEnvVarName(input.api_key_env, "api_key_env");
+    const actor = validateOptionalActor(input.actor, "actor");
+
+    const payload: Record<string, unknown> = {
+      ...(pid !== undefined ? { project_id: pid } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(maxUsd !== undefined ? { max_usd: maxUsd } : {}),
+      ...(maxCorrections !== undefined ? { max_corrections: maxCorrections } : {}),
+      ...(tasksDir !== undefined ? { tasks_dir: tasksDir } : {}),
+      ...(repoDir !== undefined ? { repo_dir: repoDir } : {}),
+      ...(apiKeyEnv !== undefined ? { api_key_env: apiKeyEnv } : {}),
+    };
+
+    return sidecar.request<BenchmarkResult>(
+      "POST",
+      "/api/v1/benchmark/run",
+      payload,
+      actor !== undefined ? { actor } : undefined,
+    );
+  });
 
   return Object.freeze(registered);
 }

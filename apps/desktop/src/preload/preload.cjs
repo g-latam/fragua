@@ -19,6 +19,11 @@ const CHANNELS = Object.freeze({
   RECONCILE_PROJECT: "fragua:reconcile:project",
   STOP_TASK: "fragua:stop:task",
   TELEMETRY_REPORT: "fragua:telemetry:report",
+  MODEL_SMOKE: "fragua:model:smoke",
+  DIFF_PACKAGE: "fragua:diff:package",
+  TASKS_RUN: "fragua:tasks:run",
+  TASKS_PUBLISH: "fragua:tasks:publish",
+  BENCHMARK_RUN: "fragua:benchmark:run",
 });
 
 const ALLOWED = new Set(Object.values(CHANNELS));
@@ -46,6 +51,11 @@ const fraguaApi = Object.freeze({
   reconcileProject: (input) => invokeAllowlisted(CHANNELS.RECONCILE_PROJECT, input),
   stopTask: (input) => invokeAllowlisted(CHANNELS.STOP_TASK, input),
   getTelemetryReport: () => invokeAllowlisted(CHANNELS.TELEMETRY_REPORT),
+  runModelSmoke: (input) => invokeAllowlisted(CHANNELS.MODEL_SMOKE, input),
+  packageDiff: (input) => invokeAllowlisted(CHANNELS.DIFF_PACKAGE, input),
+  runTask: (input) => invokeAllowlisted(CHANNELS.TASKS_RUN, input),
+  publishTask: (input) => invokeAllowlisted(CHANNELS.TASKS_PUBLISH, input),
+  runBenchmark: (input) => invokeAllowlisted(CHANNELS.BENCHMARK_RUN, input),
 });
 
 contextBridge.exposeInMainWorld("fragua", fraguaApi);

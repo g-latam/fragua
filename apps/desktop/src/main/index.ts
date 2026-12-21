@@ -156,12 +156,12 @@ export async function bootstrapDesktopApp(
 
   const openMainWindow = async (): Promise<BrowserWindowLike> => {
     const win = new electron.BrowserWindow({
-      width: 1280,
-      height: 820,
-      minWidth: 960,
-      minHeight: 640,
+      width: 1440,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 680,
       title: "Fragua Studio — Self-Hosted AI Factory",
-      backgroundColor: "#0c0e12",
+      backgroundColor: "#f4ebe0",
       webPreferences,
     });
     attachWindowNavigationGuards(win.webContents, config.rendererDir);
