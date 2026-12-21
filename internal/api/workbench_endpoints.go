@@ -78,6 +78,7 @@ type GitHubClientRequest struct {
 type ModelSmokeRequest struct {
 	Provider    string   `json:"provider,omitempty"`
 	Model       string   `json:"model,omitempty"`
+	Prompt      string   `json:"prompt,omitempty"`
 	APIKeyEnv   string   `json:"api_key_env,omitempty"`
 	BaseURL     string   `json:"base_url,omitempty"`
 	InputPrice  *float64 `json:"input_price,omitempty"`
@@ -204,18 +205,19 @@ type PublishTaskResponse struct {
 
 // BenchmarkRunRequest is the strict JSON request for POST /api/v1/benchmark/run.
 type BenchmarkRunRequest struct {
-	TasksDir       string   `json:"tasks_dir,omitempty"`
-	RepoDir        string   `json:"repo_dir,omitempty"`
-	Provider       string   `json:"provider,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	APIKeyEnv      string   `json:"api_key_env,omitempty"`
-	BaseURL        string   `json:"base_url,omitempty"`
-	Sandbox        string   `json:"sandbox,omitempty"`
-	LimaHome       string   `json:"lima_home,omitempty"`
-	LimaInstance   string   `json:"lima_instance,omitempty"`
-	MaxUSD         *float64 `json:"max_usd,omitempty"`
-	MaxCorrections *int     `json:"max_corrections,omitempty"`
-	AssumedWatts   *float64 `json:"assumed_watts,omitempty"`
+	ProjectID      state.ProjectID `json:"project_id,omitempty"`
+	TasksDir       string          `json:"tasks_dir,omitempty"`
+	RepoDir        string          `json:"repo_dir,omitempty"`
+	Provider       string          `json:"provider,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	APIKeyEnv      string          `json:"api_key_env,omitempty"`
+	BaseURL        string          `json:"base_url,omitempty"`
+	Sandbox        string          `json:"sandbox,omitempty"`
+	LimaHome       string          `json:"lima_home,omitempty"`
+	LimaInstance   string          `json:"lima_instance,omitempty"`
+	MaxUSD         *float64        `json:"max_usd,omitempty"`
+	MaxCorrections *int            `json:"max_corrections,omitempty"`
+	AssumedWatts   *float64        `json:"assumed_watts,omitempty"`
 }
 
 // BenchmarkRunResponse is returned by POST /api/v1/benchmark/run.
