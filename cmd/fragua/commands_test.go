@@ -1419,3 +1419,99 @@ func TestServeCommandWiresGUIEndpoints(t *testing.T) {
 		t.Fatalf("unexpected zero-spend report: %+v (err=%v)", rep, err)
 	}
 }
+
+func TestServeWiresWorkbenchParityEndpoints(t *testing.T) {
+	stateDir := t.TempDir()
+	tasksDir := filepath.Join("..", "..", "benchmark", "tasks")
+	repoDir := filepath.Join("..", "..", "benchmark", "repo-a")
+
+	var servedHandler http.Handler
+	app := newTestApp(
+		map[string]string{
+			"FRAGUA_API_TOKEN": testBearerToken,
+		},
+		func(_ string, h http.Handler) error {
+			servedHandler = h
+			return nil
+		},
+	)
+	app.benchmarkVerifier = &fakeCLIBenchmarkVerifier{}
+
+	var stdout, stderr bytes.Buffer
+	code := app.run([]string{
+		"serve",
+		"--state-dir", stateDir,
+		"--addr", "127.0.0.1:8787",
+		"--tasks-dir", tasksDir,
+		"--repo-dir", repoDir,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("serve exit = %d, want 0 (stderr=%q)", code, stderr.String())
+	}
+	if servedHandler == nil {
+		t.Fatal("expected servedHandler to be captured")
+	}
+
+	doReq := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr *strings.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		} else {
+			rdr = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, "http://127.0.0.1:8787"+path, rdr)
+		req.Host = "127.0.0.1:8787"
+		req.Header.Set("Authorization", "Bearer "+testBearerToken)
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(api.ActorHeader, "cli-operator")
+		}
+		rec := httptest.NewRecorder()
+		servedHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. POST /api/v1/model/smoke updates the default in-memory telemetry collector (even without --ledger).
+	rec := doReq(http.MethodPost, "/api/v1/model/smoke", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/model/smoke = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(http.MethodGet, "/api/v1/telemetry/report", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET telemetry after smoke = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var smokeRep telemetry.EconomyReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &smokeRep); err != nil {
+		t.Fatalf("decode smoke telemetry report: %v", err)
+	}
+	if smokeRep.TotalModelCalls != 1 || smokeRep.TotalInputTokens != 42 || smokeRep.TotalOutputTokens != 18 {
+		t.Fatalf("expected smoke run reflected in serve telemetry report, got %+v", smokeRep)
+	}
+
+	// 2. POST /api/v1/benchmark/run uses --tasks-dir and --repo-dir defaults and updates telemetry report.
+	rec = doReq(http.MethodPost, "/api/v1/benchmark/run", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/benchmark/run = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var benchResp api.BenchmarkRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &benchResp); err != nil {
+		t.Fatalf("decode benchmark response: %v", err)
+	}
+	if !benchResp.Result.CompletedAllTasks || len(benchResp.Result.Tasks) != 10 {
+		t.Fatalf("unexpected benchmark response: completed=%v len=%d", benchResp.Result.CompletedAllTasks, len(benchResp.Result.Tasks))
+	}
+
+	rec = doReq(http.MethodGet, "/api/v1/telemetry/report", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET telemetry after benchmark = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var benchRep telemetry.EconomyReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &benchRep); err != nil {
+		t.Fatalf("decode benchmark telemetry report: %v", err)
+	}
+	if benchRep.TotalTasks != 10 || benchRep.AcceptedWithinCorrectionLimit != 8 || benchRep.SpecialCasesEscalatedCorrectly != 2 {
+		t.Fatalf("expected benchmark reflected in serve telemetry report, got %+v", benchRep)
+	}
+}
