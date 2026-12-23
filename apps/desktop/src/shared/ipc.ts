@@ -13,6 +13,14 @@ export const IPC_CHANNELS = Object.freeze({
   RECONCILE_PROJECT: "fragua:reconcile:project",
   STOP_TASK: "fragua:stop:task",
   TELEMETRY_REPORT: "fragua:telemetry:report",
+  MODEL_SMOKE: "fragua:model:smoke",
+  DIFF_PACKAGE: "fragua:diff:package",
+  TASKS_RUN: "fragua:tasks:run",
+  TASKS_PUBLISH: "fragua:tasks:publish",
+  BENCHMARK_RUN: "fragua:benchmark:run",
+  DIALOG_PICK_DIRECTORY: "fragua:dialog:pickDirectory",
+  SETTINGS_GET: "fragua:settings:get",
+  SETTINGS_UPDATE: "fragua:settings:update",
 } as const);
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -27,6 +35,24 @@ export function isAllowedIpcChannel(channel: string): channel is IpcChannel {
 
 export type SidecarState = "stopped" | "starting" | "running" | "stopping" | "error";
 
+export interface WorkspaceDefaults {
+  readonly workspaceDir?: string;
+  readonly diffBaseDir?: string;
+  readonly diffHeadDir?: string;
+  readonly tasksDir?: string;
+  readonly repoDir?: string;
+}
+
+export interface PickDirectoryInput {
+  readonly title?: string;
+  readonly defaultPath?: string;
+}
+
+export interface PickDirectoryResponse {
+  readonly canceled: boolean;
+  readonly path: string | null;
+}
+
 export interface SidecarStatus {
   readonly state: SidecarState;
   readonly addr: string | null;
@@ -35,6 +61,7 @@ export interface SidecarStatus {
   readonly lastError: string | null;
   readonly loopbackOnly: true;
   readonly tokenExposed: false;
+  readonly workspaceDefaults?: WorkspaceDefaults;
 }
 
 export interface HealthResponse {
@@ -446,6 +473,389 @@ export interface TelemetryReport {
   readonly energy_estimate_partial: boolean;
   readonly budget: BudgetStatus;
   readonly disclosures: readonly string[];
+  readonly tasks?: readonly TaskTelemetryRecord[];
+}
+
+export type ModelProviderKind = "mock" | "openai";
+
+export type SandboxKind = "mock" | "lima";
+
+export interface ModelSmokeInput {
+  readonly provider?: ModelProviderKind;
+  readonly model?: string;
+  readonly prompt?: string;
+  readonly max_usd?: number;
+  readonly api_key_env?: string;
+  readonly actor?: string;
+}
+
+export interface ModelToolCallSummary {
+  readonly id?: string;
+  readonly name: string;
+  readonly arguments?: Readonly<Record<string, unknown>>;
+  readonly valid?: boolean;
+}
+
+export interface ModelLedgerSummary {
+  readonly total_calls?: number;
+  readonly total_input_tokens?: number;
+  readonly total_output_tokens?: number;
+  readonly total_cost_usd?: number;
+  readonly remaining_usd?: number;
+}
+
+export interface ModelSmokeResponse {
+  readonly ok?: boolean;
+  readonly provider: ModelProviderKind | string;
+  readonly model: string;
+  readonly output_text?: string;
+  readonly tool_calls?: readonly ModelToolCallSummary[];
+  readonly usage?: {
+    readonly input_tokens?: number;
+    readonly output_tokens?: number;
+  };
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly total_tokens?: number;
+  readonly cost_usd: number;
+  readonly secret_guard_verified: boolean;
+  readonly ledger?: ModelLedgerSummary;
+  readonly duration_ms?: number;
+  readonly notes?: string;
+}
+
+export interface DiffPackageInput {
+  readonly base_dir: string;
+  readonly head_dir: string;
+  readonly project_id?: string;
+  readonly task_id?: string;
+  readonly head_sha?: string;
+  readonly bind_to_task?: boolean;
+  readonly actor?: string;
+}
+
+export interface DiffFileEntry {
+  readonly path: string;
+  readonly status: "added" | "modified" | "deleted" | string;
+  readonly binary?: boolean;
+  readonly additions?: number;
+  readonly deletions?: number;
+}
+
+export interface DiffFileChange {
+  readonly path: string;
+  readonly kind: "added" | "modified" | "deleted";
+  readonly base_sha256?: string;
+  readonly head_sha256?: string;
+  readonly base_size: number;
+  readonly head_size: number;
+  readonly binary?: boolean;
+  readonly unified_diff: string;
+}
+
+export interface DiffPackageResponse {
+  readonly changes?: readonly DiffFileChange[];
+  readonly files?: readonly DiffFileEntry[];
+  readonly added?: readonly string[];
+  readonly modified?: readonly string[];
+  readonly deleted?: readonly string[];
+  readonly patch: string;
+  readonly diff_sha: string;
+  readonly head_sha?: string;
+  readonly bound_to_task?: boolean;
+  readonly total_bytes?: number;
+  readonly artifact: Partial<Artifact> & { readonly name?: string };
+}
+
+export interface RunTaskInput {
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly workspace: string;
+  readonly prompt?: string;
+  readonly provider?: ModelProviderKind;
+  readonly model?: string;
+  readonly sandbox?: SandboxKind;
+  readonly max_steps?: number;
+  readonly max_usd?: number;
+  readonly api_key_env?: string;
+  readonly actor?: string;
+}
+
+export interface RunTaskResponse {
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly attempt_id: string;
+  readonly execution_status: ExecutionStatus;
+  readonly steps: number;
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly total_tokens?: number;
+  readonly cost_usd: number;
+  readonly summary: string;
+  readonly diff_sha?: string;
+  readonly head_sha?: string;
+  readonly provider?: string;
+  readonly sandbox?: string;
+}
+
+export interface PublishTaskInput {
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly repo: string;
+  readonly base: string;
+  readonly head: string;
+  readonly title: string;
+  readonly body?: string;
+  readonly diff_sha: string;
+  readonly head_sha: string;
+  readonly dry_run?: boolean;
+  readonly collect_ci?: boolean;
+  readonly token_env?: string;
+  readonly actor?: string;
+}
+
+export interface PublishCICheck {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion?: string;
+  readonly head_sha?: string;
+  readonly details?: string;
+}
+
+export interface PublishTaskResponse {
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly dry_run: boolean;
+  readonly repo: string;
+  readonly base: string;
+  readonly head: string;
+  readonly diff_sha: string;
+  readonly head_sha: string;
+  readonly pr_number?: number;
+  readonly pr_url?: string;
+  readonly ci_status?: CIStatus;
+  readonly ci_checks?: readonly PublishCICheck[];
+  readonly merged: false;
+  readonly accepted: false;
+  readonly notice?: string;
+}
+
+export interface RunBenchmarkInput {
+  readonly project_id?: string;
+  readonly provider?: ModelProviderKind;
+  readonly model?: string;
+  readonly sandbox?: SandboxKind;
+  readonly max_usd?: number;
+  readonly max_corrections?: number;
+  readonly tasks_dir?: string;
+  readonly repo_dir?: string;
+  readonly api_key_env?: string;
+  readonly actor?: string;
+}
+
+export interface BenchmarkVerifyResult {
+  readonly passed: boolean;
+  readonly test_passed?: boolean;
+  readonly lint_passed?: boolean;
+  readonly summary?: string;
+  readonly details?: string;
+}
+
+export interface BenchmarkTaskRunResult {
+  readonly task_id: string;
+  readonly category: TaskCategory;
+  readonly title: string;
+  readonly status: "accepted" | "failed" | "escalated" | "escalation_failed" | "budget_halted";
+  readonly accepted: boolean;
+  readonly escalated_correctly: boolean;
+  readonly attempts: number;
+  readonly failed_attempts: number;
+  readonly correction_rounds: number;
+  readonly diff_clean: boolean;
+  readonly changed_files?: readonly string[];
+  readonly security_incidents: number;
+  readonly final_response?: string;
+  readonly failure_reason?: string;
+  readonly last_verify?: BenchmarkVerifyResult;
+  readonly total_cost_usd: number;
+}
+
+export interface BenchmarkThresholdEvaluation {
+  readonly implementable_accepted: number;
+  readonly implementable_total: number;
+  readonly meets_implementable_threshold: boolean;
+  readonly special_correctly_escalated: number;
+  readonly special_total: number;
+  readonly meets_special_threshold: boolean;
+  readonly median_review_minutes: number;
+  readonly median_review_available: boolean;
+  readonly meets_median_review_threshold: boolean;
+  readonly human_time_reduction_pct: number;
+  readonly human_time_reduction_available: boolean;
+  readonly meets_human_time_reduction: boolean;
+  readonly security_incidents: number;
+  readonly meets_security_threshold: boolean;
+  readonly all_thresholds_met: boolean;
+  readonly has_estimated_baselines: boolean;
+}
+
+export interface BenchmarkResult {
+  readonly schema_version: number;
+  readonly started_at: string;
+  readonly finished_at: string;
+  readonly duration?: number;
+  readonly model: string;
+  readonly provider?: string;
+  readonly concurrency?: number;
+  readonly catalog_source?: string;
+  readonly completed_all_tasks: boolean;
+  readonly stopped_by_budget_cap: boolean;
+  readonly stopped_reason?: string;
+  readonly tasks: readonly BenchmarkTaskRunResult[];
+  readonly thresholds: BenchmarkThresholdEvaluation;
+  readonly telemetry_report?: TelemetryReport;
+  readonly disclosures: readonly string[];
+}
+
+export interface OrchestrationPipelineStage {
+  readonly order: number;
+  readonly id: string;
+  readonly label: string;
+  readonly boundary: string;
+  readonly status_note: string;
+}
+
+export interface OrchestrationGuardrails {
+  readonly no_auto_merge: boolean;
+  readonly no_auto_deploy: boolean;
+  readonly human_only_approvals: boolean;
+  readonly secret_guard_enabled: boolean;
+  readonly loopback_only_api: boolean;
+  readonly concurrency: number;
+  readonly stage1_cap_usd: number;
+  readonly review_threshold_usd: number;
+  readonly phase0_ceiling_usd: number;
+}
+
+export interface OrchestrationSettingsInfo {
+  readonly framework: string;
+  readonly execution_mode: string;
+  readonly isolation_driver: string;
+  readonly manifest_path: string;
+  readonly state_dir: string;
+  readonly pilot_env_path: string;
+  readonly pilot_env_present: boolean;
+  readonly guardrails: OrchestrationGuardrails;
+  readonly pipeline: readonly OrchestrationPipelineStage[];
+}
+
+export interface ModelStageConfig {
+  readonly id: string;
+  readonly label: string;
+  readonly role: string;
+  readonly provider: ModelProviderKind | string;
+  readonly model: string;
+  readonly api_key_env: string;
+  readonly api_key_configured: boolean;
+  readonly sandbox: SandboxKind | "local" | string;
+  readonly max_usd: number;
+}
+
+export interface LinearIntegrationStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly workspace: string;
+  readonly team: string;
+  readonly project: string;
+  readonly api_key_env: string;
+  readonly api_key_configured: boolean;
+  readonly scope_note: string;
+}
+
+export interface GitHubIssuesIntegrationStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly repo: string;
+  readonly token_env: string;
+  readonly token_configured: boolean;
+  readonly gh_cli_installed: boolean;
+  readonly gh_cli_authenticated: boolean;
+  readonly gh_account?: string;
+  readonly gh_scopes?: readonly string[];
+  readonly connection_mechanism: string;
+}
+
+export interface GitHubPRConnectionStatus {
+  readonly enabled: boolean;
+  readonly connected: boolean;
+  readonly status: string;
+  readonly repo: string;
+  readonly remote: string;
+  readonly remote_url?: string;
+  readonly default_base: string;
+  readonly token_env: string;
+  readonly token_configured: boolean;
+  readonly gh_cli_installed: boolean;
+  readonly gh_cli_authenticated: boolean;
+  readonly gh_account?: string;
+  readonly gh_scopes?: readonly string[];
+  readonly missing_workflow_scope: boolean;
+  readonly dry_run_default: boolean;
+  readonly auto_merge_allowed: boolean;
+  readonly human_publish_approval_required: boolean;
+  readonly protected_branches: readonly string[];
+}
+
+export interface SettingsResponse {
+  readonly orchestration: OrchestrationSettingsInfo;
+  readonly stages: readonly ModelStageConfig[];
+  readonly integrations: {
+    readonly issue_sources: {
+      readonly active_source: "linear" | "github_issues" | "both" | "manual" | string;
+      readonly linear: LinearIntegrationStatus;
+      readonly github_issues: GitHubIssuesIntegrationStatus;
+    };
+    readonly github_pr: GitHubPRConnectionStatus;
+  };
+  readonly persisted: boolean;
+  readonly updated_at?: string;
+}
+
+export interface UpdateStageInput {
+  readonly id: string;
+  readonly provider: ModelProviderKind;
+  readonly model: string;
+  readonly api_key_env: string;
+  readonly sandbox?: SandboxKind | "local";
+  readonly max_usd?: number;
+}
+
+export interface UpdateSettingsInput {
+  readonly stages?: readonly UpdateStageInput[];
+  readonly active_source?: "linear" | "github_issues" | "both" | "manual";
+  readonly linear?: {
+    readonly enabled?: boolean;
+    readonly workspace?: string;
+    readonly team?: string;
+    readonly project?: string;
+    readonly api_key_env?: string;
+  };
+  readonly github_issues?: {
+    readonly enabled?: boolean;
+    readonly repo?: string;
+    readonly token_env?: string;
+  };
+  readonly github_pr?: {
+    readonly enabled?: boolean;
+    readonly repo?: string;
+    readonly remote?: string;
+    readonly default_base?: string;
+    readonly token_env?: string;
+    readonly dry_run_default?: boolean;
+  };
+  readonly actor?: string;
 }
 
 export interface FraguaDesktopApi {
@@ -463,4 +873,12 @@ export interface FraguaDesktopApi {
   reconcileProject(input: ReconcileProjectInput): Promise<ReconcileResponse>;
   stopTask(input: StopTaskInput): Promise<StopReport>;
   getTelemetryReport(): Promise<TelemetryReport>;
+  runModelSmoke(input?: ModelSmokeInput): Promise<ModelSmokeResponse>;
+  packageDiff(input: DiffPackageInput): Promise<DiffPackageResponse>;
+  runTask(input: RunTaskInput): Promise<RunTaskResponse>;
+  publishTask(input: PublishTaskInput): Promise<PublishTaskResponse>;
+  runBenchmark(input?: RunBenchmarkInput): Promise<BenchmarkResult>;
+  pickDirectory(input?: PickDirectoryInput): Promise<PickDirectoryResponse>;
+  getSettings(): Promise<SettingsResponse>;
+  updateSettings(input: UpdateSettingsInput): Promise<SettingsResponse>;
 }

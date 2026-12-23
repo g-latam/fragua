@@ -98,12 +98,12 @@ for (const dirName of CODE_DIRS) {
   }
 }
 
-// Renderer HTML/CSS/JS CSP compliance checks.
+// Renderer HTML/CSS/JS CSP compliance checks across all renderer assets (including panels/*).
 const htmlPath = join(RENDERER_DIR, "index.html");
-const cssPath = join(RENDERER_DIR, "styles.css");
-const jsPath = join(RENDERER_DIR, "app.js");
+const rendererAssets = collectFiles(RENDERER_DIR, new Set([".html", ".css"]));
+const rendererJsFiles = collectFiles(RENDERER_DIR, new Set([".js"]));
 
-for (const assetPath of [htmlPath, cssPath]) {
+for (const assetPath of rendererAssets) {
   const rel = relative(ROOT, assetPath);
   const content = readFileSync(assetPath, "utf8");
   if (!content.endsWith("\n")) {
@@ -141,12 +141,18 @@ for (const match of htmlContent.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/
   }
 }
 
-const rendererJs = readFileSync(jsPath, "utf8");
-if (/\.innerHTML\b/.test(rendererJs)) {
-  errors.push("src/renderer/app.js: innerHTML is forbidden (use DOM APIs + textContent)");
-}
-if (/\beval\s*\(|\bnew\s+Function\b/.test(rendererJs)) {
-  errors.push("src/renderer/app.js: dynamic code evaluation is forbidden");
+for (const jsFile of rendererJsFiles) {
+  const rel = relative(ROOT, jsFile);
+  const rendererJs = readFileSync(jsFile, "utf8");
+  if (/\.innerHTML\b|\.outerHTML\b|\binsertAdjacentHTML\b/.test(rendererJs)) {
+    errors.push(`${rel}: innerHTML/outerHTML/insertAdjacentHTML is forbidden (use DOM APIs + textContent)`);
+  }
+  if (/\beval\s*\(|\bnew\s+Function\b/.test(rendererJs)) {
+    errors.push(`${rel}: dynamic code evaluation is forbidden`);
+  }
+  if (/https?:\/\//i.test(rendererJs)) {
+    errors.push(`${rel}: external http(s) URL is forbidden in renderer JS`);
+  }
 }
 
 if (errors.length > 0) {

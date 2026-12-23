@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { registerIpcHandlers, type IpcMainLike } from "./ipc-handlers.ts";
+import { registerIpcHandlers, type DirectoryPickerFn, type IpcMainLike } from "./ipc-handlers.ts";
+import type { WorkspaceDefaults } from "../shared/ipc.ts";
 import {
   DEFAULT_CSP,
   applyCspResponseHeaders,
@@ -50,11 +51,23 @@ export interface ElectronAppLike {
   quit(): void;
 }
 
+export interface ElectronDialogLike {
+  showOpenDialog(
+    browserWindow: BrowserWindowLike | undefined,
+    options: {
+      readonly title?: string;
+      readonly defaultPath?: string;
+      readonly properties: readonly string[];
+    },
+  ): Promise<{ readonly canceled: boolean; readonly filePaths: readonly string[] }>;
+}
+
 export interface ElectronMainRuntime {
   readonly app: ElectronAppLike;
   readonly BrowserWindow: BrowserWindowConstructorLike;
   readonly ipcMain: IpcMainLike;
   readonly session: { readonly defaultSession: SessionLike };
+  readonly dialog?: ElectronDialogLike;
 }
 
 export interface DesktopBootstrapConfig {
@@ -63,6 +76,9 @@ export interface DesktopBootstrapConfig {
   readonly manifestPath?: string;
   readonly factoryctlPath?: string;
   readonly ledgerPath?: string;
+  readonly tasksDir?: string;
+  readonly repoDir?: string;
+  readonly workspaceDefaults?: WorkspaceDefaults;
   readonly preloadPath: string;
   readonly rendererDir: string;
   readonly logger?: SidecarLogger;
@@ -93,6 +109,27 @@ export function resolveBootstrapConfigFromEnv(
   const manifestPath = env.FRAGUA_MANIFEST?.trim() || undefined;
   const factoryctlPath = env.FRAGUA_FACTORYCTL?.trim() || undefined;
   const ledgerPath = env.FRAGUA_LEDGER?.trim() || undefined;
+  const tasksDir = env.FRAGUA_TASKS_DIR?.trim() || undefined;
+  const repoDir = env.FRAGUA_REPO_DIR?.trim() || undefined;
+  const workspaceDir = env.FRAGUA_DEFAULT_WORKSPACE?.trim() || undefined;
+  const diffBaseDir = env.FRAGUA_DIFF_BASE?.trim() || undefined;
+  const diffHeadDir = env.FRAGUA_DIFF_HEAD?.trim() || undefined;
+
+  const hasDefaults =
+    workspaceDir !== undefined ||
+    diffBaseDir !== undefined ||
+    diffHeadDir !== undefined ||
+    tasksDir !== undefined ||
+    repoDir !== undefined;
+  const workspaceDefaults: WorkspaceDefaults | undefined = hasDefaults
+    ? Object.freeze({
+        ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+        ...(diffBaseDir !== undefined ? { diffBaseDir } : {}),
+        ...(diffHeadDir !== undefined ? { diffHeadDir } : {}),
+        ...(tasksDir !== undefined ? { tasksDir } : {}),
+        ...(repoDir !== undefined ? { repoDir } : {}),
+      })
+    : undefined;
 
   return {
     fraguaBin,
@@ -100,6 +137,9 @@ export function resolveBootstrapConfigFromEnv(
     ...(manifestPath !== undefined ? { manifestPath } : {}),
     ...(factoryctlPath !== undefined ? { factoryctlPath } : {}),
     ...(ledgerPath !== undefined ? { ledgerPath } : {}),
+    ...(tasksDir !== undefined ? { tasksDir } : {}),
+    ...(repoDir !== undefined ? { repoDir } : {}),
+    ...(workspaceDefaults !== undefined ? { workspaceDefaults } : {}),
     preloadPath,
     rendererDir,
   };
@@ -129,14 +169,29 @@ export async function bootstrapDesktopApp(
     ...(config.manifestPath !== undefined ? { manifestPath: config.manifestPath } : {}),
     ...(config.factoryctlPath !== undefined ? { factoryctlPath: config.factoryctlPath } : {}),
     ...(config.ledgerPath !== undefined ? { ledgerPath: config.ledgerPath } : {}),
+    ...(config.tasksDir !== undefined ? { tasksDir: config.tasksDir } : {}),
+    ...(config.repoDir !== undefined ? { repoDir: config.repoDir } : {}),
+    ...(config.workspaceDefaults !== undefined ? { workspaceDefaults: config.workspaceDefaults } : {}),
     logger,
     ...config.sidecarOverrides,
   });
 
-  registerIpcHandlers(electron.ipcMain, sidecar);
-
   let mainWindow: BrowserWindowLike | null = null;
   let shuttingDown = false;
+
+  const pickDirectory: DirectoryPickerFn | undefined = electron.dialog
+    ? async (input) => {
+        const result = await electron.dialog!.showOpenDialog(mainWindow ?? undefined, {
+          ...(input.title !== undefined ? { title: input.title } : { title: "Select Directory" }),
+          ...(input.defaultPath !== undefined ? { defaultPath: input.defaultPath } : {}),
+          properties: ["openDirectory", "createDirectory"],
+        });
+        const chosen = !result.canceled && result.filePaths.length > 0 ? result.filePaths[0] ?? null : null;
+        return { canceled: result.canceled || chosen === null, path: chosen };
+      }
+    : undefined;
+
+  registerIpcHandlers(electron.ipcMain, sidecar, pickDirectory);
 
   const handleSignal = (): void => {
     void shutdown().finally(() => {
@@ -156,12 +211,12 @@ export async function bootstrapDesktopApp(
 
   const openMainWindow = async (): Promise<BrowserWindowLike> => {
     const win = new electron.BrowserWindow({
-      width: 1280,
-      height: 820,
-      minWidth: 960,
-      minHeight: 640,
+      width: 1440,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 680,
       title: "Fragua Studio — Self-Hosted AI Factory",
-      backgroundColor: "#0c0e12",
+      backgroundColor: "#f4ebe0",
       webPreferences,
     });
     attachWindowNavigationGuards(win.webContents, config.rendererDir);

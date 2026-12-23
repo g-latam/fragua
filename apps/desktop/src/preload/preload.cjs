@@ -19,6 +19,14 @@ const CHANNELS = Object.freeze({
   RECONCILE_PROJECT: "fragua:reconcile:project",
   STOP_TASK: "fragua:stop:task",
   TELEMETRY_REPORT: "fragua:telemetry:report",
+  MODEL_SMOKE: "fragua:model:smoke",
+  DIFF_PACKAGE: "fragua:diff:package",
+  TASKS_RUN: "fragua:tasks:run",
+  TASKS_PUBLISH: "fragua:tasks:publish",
+  BENCHMARK_RUN: "fragua:benchmark:run",
+  DIALOG_PICK_DIRECTORY: "fragua:dialog:pickDirectory",
+  SETTINGS_GET: "fragua:settings:get",
+  SETTINGS_UPDATE: "fragua:settings:update",
 });
 
 const ALLOWED = new Set(Object.values(CHANNELS));
@@ -46,6 +54,14 @@ const fraguaApi = Object.freeze({
   reconcileProject: (input) => invokeAllowlisted(CHANNELS.RECONCILE_PROJECT, input),
   stopTask: (input) => invokeAllowlisted(CHANNELS.STOP_TASK, input),
   getTelemetryReport: () => invokeAllowlisted(CHANNELS.TELEMETRY_REPORT),
+  runModelSmoke: (input) => invokeAllowlisted(CHANNELS.MODEL_SMOKE, input),
+  packageDiff: (input) => invokeAllowlisted(CHANNELS.DIFF_PACKAGE, input),
+  runTask: (input) => invokeAllowlisted(CHANNELS.TASKS_RUN, input),
+  publishTask: (input) => invokeAllowlisted(CHANNELS.TASKS_PUBLISH, input),
+  runBenchmark: (input) => invokeAllowlisted(CHANNELS.BENCHMARK_RUN, input),
+  pickDirectory: (input) => invokeAllowlisted(CHANNELS.DIALOG_PICK_DIRECTORY, input),
+  getSettings: () => invokeAllowlisted(CHANNELS.SETTINGS_GET),
+  updateSettings: (input) => invokeAllowlisted(CHANNELS.SETTINGS_UPDATE, input),
 });
 
 contextBridge.exposeInMainWorld("fragua", fraguaApi);

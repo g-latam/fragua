@@ -10,147 +10,278 @@
     <title>Fragua Studio — Self-Hosted AI Factory</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./panels/host-tasks.css" />
+    <link rel="stylesheet" href="./panels/approvals-stop.css" />
+    <link rel="stylesheet" href="./panels/workbench.css" />
+    <link rel="stylesheet" href="./panels/timeline-benchmark.css" />
+    <link rel="stylesheet" href="./panels/cost-telemetry.css" />
+    <link rel="stylesheet" href="./panels/settings.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
-    <div class="studio-shell">
-      <aside class="sidebar" aria-label="Workspace sections">
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">FG</div>
-          <div class="brand-copy">
-            <span class="brand-title">Fragua Studio</span>
-            <span class="brand-subtitle">Self-Hosted AI Factory</span>
+    <div class="studio-frame">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand-inline">
+            <span class="brand-mark" aria-hidden="true">FG</span>
+            <span class="brand-wordmark">
+              Fragua <span class="brand-highlight">Studio</span>
+            </span>
           </div>
+
+          <nav class="topbar-nav" aria-label="Primary navigation">
+            <button
+              type="button"
+              class="nav-item is-active"
+              data-view="host-tasks"
+              aria-current="page"
+            >
+              <span class="nav-code">01</span>
+              <span class="nav-label">Host &amp; Tasks</span>
+            </button>
+            <button type="button" class="nav-item" data-view="workbench">
+              <span class="nav-code">02</span>
+              <span class="nav-label">Workbench</span>
+            </button>
+            <button type="button" class="nav-item" data-view="approvals-diff">
+              <span class="nav-code">03</span>
+              <span class="nav-label">Approvals &amp; Diff</span>
+            </button>
+            <button type="button" class="nav-item" data-view="timeline-benchmark">
+              <span class="nav-code">04</span>
+              <span class="nav-label">Timeline &amp; Benchmark</span>
+            </button>
+            <button type="button" class="nav-item" data-view="cost-telemetry">
+              <span class="nav-code">05</span>
+              <span class="nav-label">Cost &amp; Telemetry</span>
+            </button>
+            <button type="button" class="nav-item" data-view="settings">
+              <span class="nav-code">06</span>
+              <span class="nav-label">Settings</span>
+            </button>
+          </nav>
         </div>
 
-        <nav class="nav-list" aria-label="Primary navigation">
+        <div class="topbar-right">
           <button
+            id="cmdk-open-btn"
             type="button"
-            class="nav-item is-active"
-            data-view="host-tasks"
-            aria-current="page"
+            class="cmdk-trigger"
+            aria-label="Open command palette"
           >
-            <span class="nav-code">01</span>
-            <span class="nav-label">Host &amp; Tasks</span>
+            <span>Jump</span>
+            <span class="kbd-pill">⌘K</span>
           </button>
-          <button type="button" class="nav-item" data-view="approvals-diff">
-            <span class="nav-code">02</span>
-            <span class="nav-label">Approvals &amp; Diff</span>
+          <span id="sidecar-badge" class="status-badge status-warn">Sidecar: Connecting</span>
+          <span id="sidecar-addr" class="mono-chip">127.0.0.1</span>
+          <span id="last-refresh" class="refresh-meta">Awaiting sync</span>
+          <button id="refresh-btn" type="button" class="btn-pop btn-sm">Refresh</button>
+          <button
+            id="theme-toggle-btn"
+            type="button"
+            class="theme-toggle"
+            aria-label="Toggle Light and Dark theme"
+          >
+            Paper
           </button>
-          <button type="button" class="nav-item" data-view="timeline-benchmark">
-            <span class="nav-code">03</span>
-            <span class="nav-label">Timeline &amp; Benchmark</span>
-          </button>
-          <button type="button" class="nav-item" data-view="cost-telemetry">
-            <span class="nav-code">04</span>
-            <span class="nav-label">Cost &amp; Telemetry</span>
-          </button>
-        </nav>
-
-        <div class="sidebar-footer">
-          <div class="trust-pill">
-            <span class="trust-dot" aria-hidden="true"></span>
-            <span>Sandbox + Context Isolation</span>
-          </div>
-          <p class="trust-caption">
-            Renderer has zero network access (<code>connect-src 'none'</code>). All calls route
-            through allowlisted IPC to main.
-          </p>
         </div>
-      </aside>
+      </header>
 
-      <div class="workspace">
-        <header class="topbar">
-          <div class="topbar-status">
-            <span id="sidecar-badge" class="status-badge status-warn">Sidecar: Connecting</span>
-            <span id="sidecar-addr" class="mono-chip">127.0.0.1 (isolated)</span>
-            <span class="mono-chip chip-muted">Token: Main-process only</span>
+      <div id="studio-body" class="studio-body">
+        <aside class="tree-sidebar" aria-label="Project and task tree">
+          <div class="tree-sidebar-head">
+            <span class="tree-sidebar-title">Projects &amp; Tasks</span>
+            <div class="tree-sidebar-actions">
+              <button
+                id="sidebar-collapse-btn"
+                type="button"
+                class="btn-ghost btn-sm"
+                aria-label="Toggle sidebar"
+              >
+                «
+              </button>
+            </div>
           </div>
-          <div class="topbar-actions">
-            <span id="last-refresh" class="refresh-meta">Awaiting sync</span>
-            <button id="refresh-btn" type="button" class="btn-primary">Refresh</button>
-          </div>
-        </header>
 
-        <section class="disclosure-banner" role="note" aria-label="Self-hosted host availability">
-          <strong class="disclosure-label">Host Availability Disclosure</strong>
-          <p id="host-disclosure-text" class="disclosure-copy">
-            Local self-hosted execution is unavailable while the host is suspended or powered off;
-            active tasks pause until host wake and durable reconciliation.
-          </p>
+          <div class="tree-new-task-wrap">
+            <button id="sidebar-new-task-btn" type="button" class="btn-pop btn-sm btn-full">
+              + New Task
+            </button>
+          </div>
+
+          <div id="project-tree-root" class="tree-scroll" aria-label="Project tree">
+            <p class="empty-state">Loading local projects…</p>
+          </div>
+
+          <div class="sidebar-footer">
+            <div class="trust-pill">
+              <span class="trust-dot" aria-hidden="true"></span>
+              <span>Sandbox + Context Isolation</span>
+            </div>
+            <p class="trust-caption">
+              Zero renderer network access (<code>connect-src 'none'</code>). 22 allowlisted IPC
+              channels route through main.
+            </p>
+          </div>
+        </aside>
+
+        <section class="center-sheet" aria-label="Workspace sheet">
+          <main class="content">
+            <section id="view-host-tasks" class="view-panel is-visible" data-panel="host-tasks">
+              <article class="card card-wide">
+                <div class="card-header">
+                  <div class="card-header-left">
+                    <span class="tile tile--green" aria-hidden="true">SC</span>
+                    <h2>Local Sidecar Transport</h2>
+                  </div>
+                  <span id="sidecar-pid" class="mono-chip">PID —</span>
+                </div>
+                <dl class="kv-dotted">
+                  <div class="kv-dotted-row">
+                    <dt>State</dt>
+                    <span class="kv-dotted-leader"></span>
+                    <dd id="sidecar-state">initializing</dd>
+                  </div>
+                  <div class="kv-dotted-row">
+                    <dt>Loopback Bind</dt>
+                    <span class="kv-dotted-leader"></span>
+                    <dd id="sidecar-bind" class="mono">—</dd>
+                  </div>
+                  <div class="kv-dotted-row">
+                    <dt>Started</dt>
+                    <span class="kv-dotted-leader"></span>
+                    <dd id="sidecar-started" class="mono">—</dd>
+                  </div>
+                  <div class="kv-dotted-row">
+                    <dt>Credential Boundary</dt>
+                    <span class="kv-dotted-leader"></span>
+                    <dd id="sidecar-token-boundary">Ephemeral env token — never exposed</dd>
+                  </div>
+                </dl>
+                <p id="sidecar-error" class="error-callout is-hidden"></p>
+              </article>
+
+              <div id="host-tasks-panel-root"></div>
+            </section>
+
+            <section id="view-workbench" class="view-panel" data-panel="workbench">
+              <div id="workbench-panel-root"></div>
+            </section>
+
+            <section id="view-approvals-diff" class="view-panel" data-panel="approvals-diff">
+              <div id="approvals-stop-panel-root"></div>
+            </section>
+
+            <section
+              id="view-timeline-benchmark"
+              class="view-panel"
+              data-panel="timeline-benchmark"
+            >
+              <div id="timeline-benchmark-panel-root"></div>
+            </section>
+
+            <section id="view-cost-telemetry" class="view-panel" data-panel="cost-telemetry">
+              <div id="cost-telemetry-panel-root"></div>
+            </section>
+
+            <section id="view-settings" class="view-panel" data-panel="settings">
+              <div id="settings-panel-root"></div>
+            </section>
+          </main>
         </section>
 
-        <main class="content">
-          <section id="view-host-tasks" class="view-panel is-visible" data-panel="host-tasks">
-            <article class="card card-wide">
-              <div class="card-header">
-                <h2>Local Sidecar Transport</h2>
-                <span id="sidecar-pid" class="mono-chip">PID —</span>
-              </div>
-              <dl class="kv-list">
-                <div class="kv-row">
-                  <dt>State</dt>
-                  <dd id="sidecar-state">initializing</dd>
-                </div>
-                <div class="kv-row">
-                  <dt>Loopback Bind</dt>
-                  <dd id="sidecar-bind" class="mono">—</dd>
-                </div>
-                <div class="kv-row">
-                  <dt>Started</dt>
-                  <dd id="sidecar-started" class="mono">—</dd>
-                </div>
-                <div class="kv-row">
-                  <dt>Credential Boundary</dt>
-                  <dd id="sidecar-token-boundary">Ephemeral env token — never exposed</dd>
-                </div>
-              </dl>
-              <p id="sidecar-error" class="error-callout is-hidden"></p>
-            </article>
+        <aside class="inspector-rail" aria-label="Task context inspector">
+          <div class="inspector-head">
+            <h2 class="inspector-title">Context Inspector</h2>
+            <span id="inspector-project-chip" class="mono-chip">No project</span>
+          </div>
 
-            <div id="host-tasks-panel-root"></div>
+          <section class="inspector-section" aria-label="Selected task overview">
+            <span id="inspector-task-id" class="inspector-task-id mono">No task selected</span>
+            <h3 id="inspector-task-title" class="inspector-task-title">
+              Select a task from the tree or Host &amp; Tasks
+            </h3>
+            <div id="inspector-axes" class="axis-badge-group"></div>
           </section>
 
-          <section id="view-approvals-diff" class="view-panel" data-panel="approvals-diff">
-            <article class="card card-wide">
-              <div class="card-header">
-                <h2>Approvals &amp; Diff Review</h2>
-                <span class="mono-chip">GUI-04</span>
+          <section class="inspector-section" aria-label="Bound SHAs">
+            <span class="inspector-title">Bound SHAs</span>
+            <div class="inspector-sha-grid">
+              <div class="inspector-sha-row">
+                <span class="mono">plan_hash</span>
+                <span id="inspector-plan-hash" class="inspector-sha-val mono">—</span>
               </div>
-              <p class="placeholder-copy">
-                Human-only plan and publish approval workflows (bound to exact plan hash, diff SHA,
-                and head SHA via <code>fragua:approvals:*</code> IPC channels) mount here.
-              </p>
-            </article>
+              <div class="inspector-sha-row">
+                <span class="mono">diff_sha</span>
+                <span id="inspector-diff-sha" class="inspector-sha-val mono">—</span>
+              </div>
+              <div class="inspector-sha-row">
+                <span class="mono">head_sha</span>
+                <span id="inspector-head-sha" class="inspector-sha-val mono">—</span>
+              </div>
+            </div>
           </section>
 
-          <section id="view-timeline-benchmark" class="view-panel" data-panel="timeline-benchmark">
-            <article class="card card-wide">
-              <div class="card-header">
-                <h2>Audit Timeline &amp; Benchmark</h2>
-                <span class="mono-chip">GUI-05</span>
+          <section class="inspector-section" aria-label="Token-free lease summary">
+            <span class="inspector-title">Token-Free Lease</span>
+            <dl id="inspector-lease-list" class="kv-dotted">
+              <div class="kv-dotted-row">
+                <dt>Status</dt>
+                <span class="kv-dotted-leader"></span>
+                <dd>No active lease</dd>
               </div>
-              <p class="placeholder-copy">
-                Append-only project event streams (<code>fragua:events:list</code>), local kill-switch
-                controls (<code>fragua:stop:task</code>), and durable reconciliation outcomes mount
-                here.
-              </p>
-            </article>
+            </dl>
           </section>
 
-          <section id="view-cost-telemetry" class="view-panel" data-panel="cost-telemetry">
-            <article class="card card-wide">
-              <div class="card-header">
-                <h2>Cost &amp; Telemetry Ledger</h2>
-                <span class="mono-chip">GUI-06</span>
-              </div>
-              <p class="placeholder-copy">
-                Strictly separated subscription, model API, CI/infra, and human review telemetry
-                (<code>fragua:telemetry:report</code>) with explicit billing caveats mount here.
-              </p>
-            </article>
+          <section class="inspector-section" aria-label="Quick actions">
+            <span class="inspector-title">Quick Actions</span>
+            <div class="inspector-actions">
+              <button id="inspector-open-workbench" type="button" class="btn-pop btn-sm btn-full">
+                Open in Workbench
+              </button>
+              <button id="inspector-open-approvals" type="button" class="btn-ghost btn-sm btn-full">
+                Review &amp; Approve
+              </button>
+              <button id="inspector-open-stop" type="button" class="btn-danger btn-sm btn-full">
+                Emergency Stop
+              </button>
+            </div>
           </section>
-        </main>
+
+          <section class="callout callout--warn" role="note" aria-label="Self-hosted host availability">
+            <span class="callout-title">Host Availability Disclosure</span>
+            <p id="host-disclosure-text" class="callout-body">
+              Local self-hosted execution is unavailable while the host is suspended or powered off;
+              active tasks pause until host wake and durable reconciliation.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <div
+      id="cmdk-backdrop"
+      class="cmdk-backdrop is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+    >
+      <div class="cmdk-modal">
+        <div class="cmdk-search-row">
+          <span class="kbd-pill">⌘K</span>
+          <input
+            id="cmdk-input"
+            type="text"
+            class="cmdk-input"
+            placeholder="Jump to view, project, task, or action…"
+            autocomplete="off"
+          />
+          <button id="cmdk-close-btn" type="button" class="btn-ghost btn-sm">Esc</button>
+        </div>
+        <ul id="cmdk-list" class="cmdk-list"></ul>
+        <div class="cmdk-footer">
+          <span>Enter to select · Esc to close</span>
+          <span>Fragua Studio · Local IPC only</span>
+        </div>
       </div>
     </div>
   </body>

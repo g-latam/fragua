@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import type { EventEmitter } from "node:events";
-import type { HealthResponse, SidecarState, SidecarStatus } from "../shared/ipc.ts";
+import type { HealthResponse, SidecarState, SidecarStatus, WorkspaceDefaults } from "../shared/ipc.ts";
 
 export const MIN_BEARER_TOKEN_LENGTH = 24;
 export const SESSION_TOKEN_BYTES = 32;
@@ -83,6 +83,9 @@ export interface SidecarManagerOptions {
   readonly manifestPath?: string;
   readonly factoryctlPath?: string;
   readonly ledgerPath?: string;
+  readonly tasksDir?: string;
+  readonly repoDir?: string;
+  readonly workspaceDefaults?: WorkspaceDefaults;
   readonly host?: "127.0.0.1" | "[::1]";
   readonly port?: number;
   readonly defaultActor?: string;
@@ -294,6 +297,9 @@ export class SidecarManager {
   readonly #manifestPath: string | undefined;
   readonly #factoryctlPath: string | undefined;
   readonly #ledgerPath: string | undefined;
+  readonly #tasksDir: string | undefined;
+  readonly #repoDir: string | undefined;
+  readonly #workspaceDefaults: WorkspaceDefaults | undefined;
   readonly #host: "127.0.0.1" | "[::1]";
   readonly #fixedPort: number | undefined;
   readonly #defaultActor: string;
@@ -332,6 +338,9 @@ export class SidecarManager {
     this.#manifestPath = options.manifestPath?.trim() || undefined;
     this.#factoryctlPath = options.factoryctlPath?.trim() || undefined;
     this.#ledgerPath = options.ledgerPath?.trim() || undefined;
+    this.#tasksDir = options.tasksDir?.trim() || undefined;
+    this.#repoDir = options.repoDir?.trim() || undefined;
+    this.#workspaceDefaults = options.workspaceDefaults;
     this.#host = options.host ?? "127.0.0.1";
     this.#fixedPort = options.port;
     this.#defaultActor = (options.defaultActor ?? DEFAULT_ACTOR).trim() || DEFAULT_ACTOR;
@@ -366,6 +375,7 @@ export class SidecarManager {
       lastError: this.#lastError === null ? null : this.#redact(this.#lastError),
       loopbackOnly: true,
       tokenExposed: false,
+      ...(this.#workspaceDefaults !== undefined ? { workspaceDefaults: this.#workspaceDefaults } : {}),
     });
   }
 
@@ -405,6 +415,12 @@ export class SidecarManager {
     }
     if (this.#ledgerPath !== undefined) {
       args.push("--ledger", this.#ledgerPath);
+    }
+    if (this.#tasksDir !== undefined) {
+      args.push("--tasks-dir", this.#tasksDir);
+    }
+    if (this.#repoDir !== undefined) {
+      args.push("--repo-dir", this.#repoDir);
     }
 
     const childEnv: Record<string, string | undefined> = { ...this.#baseEnv };

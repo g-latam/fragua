@@ -3,18 +3,31 @@ import {
   IPC_CHANNELS,
   type Approval,
   type ApprovalStatusResponse,
+  type BenchmarkResult,
   type CreateTaskInput,
+  type DiffPackageInput,
+  type DiffPackageResponse,
   type DoctorResponse,
   type EventListResponse,
   type FraguaDesktopApi,
   type IpcChannel,
+  type ModelSmokeInput,
+  type ModelSmokeResponse,
+  type PickDirectoryInput,
+  type PickDirectoryResponse,
   type PlanApprovalInput,
   type ProjectListResponse,
   type PublishApprovalInput,
+  type PublishTaskInput,
+  type PublishTaskResponse,
   type ReconcileProjectInput,
   type ReconcileResponse,
   type RecordPlanInput,
   type RecordPlanResponse,
+  type RunBenchmarkInput,
+  type RunTaskInput,
+  type RunTaskResponse,
+  type SettingsResponse,
   type SidecarStatus,
   type StopReport,
   type StopTaskInput,
@@ -22,6 +35,7 @@ import {
   type TaskDetailResponse,
   type TaskListResponse,
   type TelemetryReport,
+  type UpdateSettingsInput,
 } from "../shared/ipc.ts";
 
 export interface IpcRendererLike {
@@ -83,6 +97,22 @@ export function createPreloadApi(ipcRenderer: IpcRendererLike): FraguaDesktopApi
       invokeAllowlisted<StopReport>(ipcRenderer, IPC_CHANNELS.STOP_TASK, input),
     getTelemetryReport: () =>
       invokeAllowlisted<TelemetryReport>(ipcRenderer, IPC_CHANNELS.TELEMETRY_REPORT),
+    runModelSmoke: (input?: ModelSmokeInput) =>
+      invokeAllowlisted<ModelSmokeResponse>(ipcRenderer, IPC_CHANNELS.MODEL_SMOKE, input),
+    packageDiff: (input: DiffPackageInput) =>
+      invokeAllowlisted<DiffPackageResponse>(ipcRenderer, IPC_CHANNELS.DIFF_PACKAGE, input),
+    runTask: (input: RunTaskInput) =>
+      invokeAllowlisted<RunTaskResponse>(ipcRenderer, IPC_CHANNELS.TASKS_RUN, input),
+    publishTask: (input: PublishTaskInput) =>
+      invokeAllowlisted<PublishTaskResponse>(ipcRenderer, IPC_CHANNELS.TASKS_PUBLISH, input),
+    runBenchmark: (input?: RunBenchmarkInput) =>
+      invokeAllowlisted<BenchmarkResult>(ipcRenderer, IPC_CHANNELS.BENCHMARK_RUN, input),
+    pickDirectory: (input?: PickDirectoryInput) =>
+      invokeAllowlisted<PickDirectoryResponse>(ipcRenderer, IPC_CHANNELS.DIALOG_PICK_DIRECTORY, input),
+    getSettings: () =>
+      invokeAllowlisted<SettingsResponse>(ipcRenderer, IPC_CHANNELS.SETTINGS_GET),
+    updateSettings: (input: UpdateSettingsInput) =>
+      invokeAllowlisted<SettingsResponse>(ipcRenderer, IPC_CHANNELS.SETTINGS_UPDATE, input),
   };
 
   return Object.freeze(api);
