@@ -428,12 +428,13 @@ func (s *Server) handleReconcileProject(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleTelemetryReport(w http.ResponseWriter, _ *http.Request) {
-	col := s.telemetry
+	col, benchComplete := s.getTelemetryState()
 	if col == nil {
 		col = telemetry.NewCollector()
 	}
 	report, err := telemetry.BuildReport(col, telemetry.ReportOptions{
-		GeneratedAt: s.clock().UTC(),
+		BenchmarkComplete: benchComplete,
+		GeneratedAt:       s.clock().UTC(),
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "telemetry_report_error", err.Error())

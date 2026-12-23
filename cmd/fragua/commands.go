@@ -8,11 +8,15 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/g-latam/fragua/internal/api"
+	"github.com/g-latam/fragua/internal/benchmark"
 	"github.com/g-latam/fragua/internal/control"
+	"github.com/g-latam/fragua/internal/model"
+	"github.com/g-latam/fragua/internal/publisher"
 	"github.com/g-latam/fragua/internal/recovery"
 	"github.com/g-latam/fragua/internal/sandbox"
 	"github.com/g-latam/fragua/internal/state"
@@ -934,6 +938,8 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 	ledgerPath := fs.String("ledger", "", "Optional telemetry ledger JSON path for task detail enrichment")
 	manifestPath := fs.String("manifest", api.DefaultManifestPath, "Path to Lima sandbox manifest for /api/v1/doctor")
 	factoryctlPath := fs.String("factoryctl", api.DefaultFactoryCtlPath, "Path to factoryctl executable for /api/v1/doctor")
+	tasksDir := fs.String("tasks-dir", benchmark.DefaultTasksDir, "Default 10-task benchmark catalog directory for /api/v1/benchmark/run")
+	repoDir := fs.String("repo-dir", benchmark.DefaultRepoDir, "Default baseline benchmark repository directory for /api/v1/benchmark/run")
 
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
@@ -980,6 +986,8 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "fragua serve: load telemetry ledger: %v\n", err)
 			return 1
 		}
+	} else {
+		collector = telemetry.NewCollector()
 	}
 
 	checkpoints, err := recovery.NewCheckpointStore(*stateDir, recovery.WithCheckpointClock(app.now))
@@ -1004,18 +1012,48 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	srv, err := api.NewServer(api.ServerConfig{
-		Addr:           *addr,
-		Auth:           authCfg,
-		Store:          store,
-		Telemetry:      collector,
-		StateDir:       *stateDir,
-		ManifestPath:   *manifestPath,
-		FactoryCtlPath: *factoryctlPath,
-		Reconciler:     reconciler,
-		StopController: stopCtrl,
-		Clock:          app.now,
-	})
+	resolvedTasksDir := resolveExistingBenchmarkDir(*tasksDir, app.getenv("FRAGUA_TASKS_DIR"), *manifestPath, benchmark.DefaultTasksDir)
+	resolvedRepoDir := resolveExistingBenchmarkDir(*repoDir, app.getenv("FRAGUA_REPO_DIR"), *manifestPath, benchmark.DefaultRepoDir)
+
+	srvCfg := api.ServerConfig{
+		Addr:              *addr,
+		Auth:              authCfg,
+		Store:             store,
+		Telemetry:         collector,
+		StateDir:          *stateDir,
+		ManifestPath:      *manifestPath,
+		FactoryCtlPath:    *factoryctlPath,
+		Reconciler:        reconciler,
+		StopController:    stopCtrl,
+		Clock:             app.now,
+		Getenv:            app.getenv,
+		HTTPClient:        app.httpClient,
+		BenchmarkVerifier: app.benchmarkVerifier,
+		DefaultTasksDir:   resolvedTasksDir,
+		DefaultRepoDir:    resolvedRepoDir,
+	}
+	if app.modelProvider != nil {
+		srvCfg.ModelProviderFactory = func(api.ModelProviderRequest) (model.Provider, error) {
+			return app.modelProvider, nil
+		}
+	}
+	if app.sandboxRunner != nil {
+		srvCfg.SandboxRunnerFactory = func(api.SandboxRunnerRequest) (sandbox.Runner, error) {
+			return app.sandboxRunner, nil
+		}
+	}
+	if app.gitPusher != nil {
+		srvCfg.GitPusherFactory = func(api.GitPusherRequest) (publisher.GitPusher, error) {
+			return app.gitPusher, nil
+		}
+	}
+	if app.githubClient != nil {
+		srvCfg.GitHubClientFactory = func(api.GitHubClientRequest) (publisher.GitHubClient, error) {
+			return app.githubClient, nil
+		}
+	}
+
+	srv, err := api.NewServer(srvCfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragua serve: %v\n", err)
 		return 1
@@ -1033,4 +1071,45 @@ func (app *cliApp) runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func resolveExistingBenchmarkDir(flagVal, envVal, manifestPath, defaultRel string) string {
+	candidates := make([]string, 0, 6)
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" && trimmed != defaultRel {
+		return trimmed
+	}
+	if trimmed := strings.TrimSpace(envVal); trimmed != "" {
+		candidates = append(candidates, trimmed)
+	}
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" {
+		candidates = append(candidates, trimmed)
+	}
+	if m := strings.TrimSpace(manifestPath); m != "" {
+		absManifest, err := filepath.Abs(m)
+		if err == nil {
+			// Manifest is typically <repo>/infra/lima/factory.yaml
+			repoCandidate := filepath.Dir(filepath.Dir(filepath.Dir(absManifest)))
+			candidates = append(candidates, filepath.Join(repoCandidate, defaultRel))
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		dir := cwd
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(dir, defaultRel))
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			return cand
+		}
+	}
+	if trimmed := strings.TrimSpace(flagVal); trimmed != "" {
+		return trimmed
+	}
+	return defaultRel
 }

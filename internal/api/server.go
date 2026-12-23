@@ -8,11 +8,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/g-latam/fragua/internal/benchmark"
 	"github.com/g-latam/fragua/internal/control"
+	"github.com/g-latam/fragua/internal/model"
+	"github.com/g-latam/fragua/internal/publisher"
 	"github.com/g-latam/fragua/internal/recovery"
+	"github.com/g-latam/fragua/internal/sandbox"
 	"github.com/g-latam/fragua/internal/state"
 	"github.com/g-latam/fragua/internal/telemetry"
 )
@@ -33,18 +39,28 @@ const (
 
 // ServerConfig configures the local loopback HTTP API server.
 type ServerConfig struct {
-	Addr           string
-	Auth           AuthConfig
-	Store          *state.FileStore
-	Telemetry      *telemetry.Collector
-	MaxBodyBytes   int64
-	StateDir       string
-	ManifestPath   string
-	FactoryCtlPath string
-	DoctorFn       func() DoctorResponse
-	Reconciler     *recovery.Reconciler
-	StopController *control.StopController
-	Clock          func() time.Time
+	Addr                 string
+	Auth                 AuthConfig
+	Store                *state.FileStore
+	Telemetry            *telemetry.Collector
+	MaxBodyBytes         int64
+	StateDir             string
+	ManifestPath         string
+	FactoryCtlPath       string
+	DoctorFn             func() DoctorResponse
+	Reconciler           *recovery.Reconciler
+	StopController       *control.StopController
+	Clock                func() time.Time
+	Getenv               func(string) string
+	HTTPClient           *http.Client
+	ModelProviderFactory func(ModelProviderRequest) (model.Provider, error)
+	SandboxRunnerFactory func(SandboxRunnerRequest) (sandbox.Runner, error)
+	BenchmarkVerifier    benchmark.Verifier
+	GitPusherFactory     func(GitPusherRequest) (publisher.GitPusher, error)
+	GitHubClientFactory  func(GitHubClientRequest) (publisher.GitHubClient, error)
+	DefaultTasksDir      string
+	DefaultRepoDir       string
+	HostProbes           HostProbes
 }
 
 // TaskListResponse is returned by GET /api/v1/projects/{projectID}/tasks.
@@ -112,18 +128,31 @@ type PublishApprovalRequest struct {
 
 // Server exposes Fragua's local-only, authenticated approval and state inspection API.
 type Server struct {
-	addr           string
-	store          *state.FileStore
-	telemetry      *telemetry.Collector
-	maxBodyBytes   int64
-	stateDir       string
-	manifestPath   string
-	factoryCtlPath string
-	doctorFn       func() DoctorResponse
-	reconciler     *recovery.Reconciler
-	stopController *control.StopController
-	clock          func() time.Time
-	handler        http.Handler
+	addr                       string
+	store                      *state.FileStore
+	telemetryMu                sync.RWMutex
+	telemetry                  *telemetry.Collector
+	telemetryBenchmarkComplete bool
+	settingsMu                 sync.RWMutex
+	hostProbes                 HostProbes
+	maxBodyBytes               int64
+	stateDir                   string
+	manifestPath               string
+	factoryCtlPath             string
+	doctorFn                   func() DoctorResponse
+	reconciler                 *recovery.Reconciler
+	stopController             *control.StopController
+	clock                      func() time.Time
+	getenv                     func(string) string
+	httpClient                 *http.Client
+	modelProviderFactory       func(ModelProviderRequest) (model.Provider, error)
+	sandboxRunnerFactory       func(SandboxRunnerRequest) (sandbox.Runner, error)
+	benchmarkVerifier          benchmark.Verifier
+	gitPusherFactory           func(GitPusherRequest) (publisher.GitPusher, error)
+	gitHubClientFactory        func(GitHubClientRequest) (publisher.GitHubClient, error)
+	defaultTasksDir            string
+	defaultRepoDir             string
+	handler                    http.Handler
 }
 
 // NewServer validates configuration and builds a fail-closed local API Server.
@@ -156,19 +185,41 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if clock == nil {
 		clock = func() time.Time { return time.Now().UTC() }
 	}
+	getenv := cfg.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	defaultTasksDir := strings.TrimSpace(cfg.DefaultTasksDir)
+	if defaultTasksDir == "" {
+		defaultTasksDir = benchmark.DefaultTasksDir
+	}
+	defaultRepoDir := strings.TrimSpace(cfg.DefaultRepoDir)
+	if defaultRepoDir == "" {
+		defaultRepoDir = benchmark.DefaultRepoDir
+	}
 
 	s := &Server{
-		addr:           cfg.Addr,
-		store:          cfg.Store,
-		telemetry:      cfg.Telemetry,
-		maxBodyBytes:   maxBody,
-		stateDir:       strings.TrimSpace(cfg.StateDir),
-		manifestPath:   manifestPath,
-		factoryCtlPath: factoryCtlPath,
-		doctorFn:       cfg.DoctorFn,
-		reconciler:     cfg.Reconciler,
-		stopController: cfg.StopController,
-		clock:          clock,
+		addr:                 cfg.Addr,
+		store:                cfg.Store,
+		telemetry:            cfg.Telemetry,
+		maxBodyBytes:         maxBody,
+		stateDir:             strings.TrimSpace(cfg.StateDir),
+		manifestPath:         manifestPath,
+		factoryCtlPath:       factoryCtlPath,
+		doctorFn:             cfg.DoctorFn,
+		reconciler:           cfg.Reconciler,
+		stopController:       cfg.StopController,
+		clock:                clock,
+		getenv:               getenv,
+		httpClient:           cfg.HTTPClient,
+		modelProviderFactory: cfg.ModelProviderFactory,
+		sandboxRunnerFactory: cfg.SandboxRunnerFactory,
+		benchmarkVerifier:    cfg.BenchmarkVerifier,
+		gitPusherFactory:     cfg.GitPusherFactory,
+		gitHubClientFactory:  cfg.GitHubClientFactory,
+		defaultTasksDir:      defaultTasksDir,
+		defaultRepoDir:       defaultRepoDir,
+		hostProbes:           cfg.HostProbes,
 	}
 
 	mux := http.NewServeMux()
@@ -180,12 +231,19 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}", s.handleGetTask)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/plans", s.handleRecordPlan)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/stop", s.handleStopTask)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/run", s.handleRunTask)
+	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/publish", s.handlePublishTask)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/reconcile", s.handleReconcileProject)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/events", s.handleListEvents)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/plan", s.handlePlanApproval)
 	mux.HandleFunc("POST /api/v1/projects/{projectID}/tasks/{taskID}/approvals/publish", s.handlePublishApproval)
 	mux.HandleFunc("GET /api/v1/projects/{projectID}/tasks/{taskID}/approval-status", s.handleApprovalStatus)
 	mux.HandleFunc("GET /api/v1/telemetry/report", s.handleTelemetryReport)
+	mux.HandleFunc("POST /api/v1/model/smoke", s.handleModelSmoke)
+	mux.HandleFunc("POST /api/v1/diff", s.handleDiff)
+	mux.HandleFunc("POST /api/v1/benchmark/run", s.handleBenchmarkRun)
+	mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 
 	s.handler = mw(mux)
 	return s, nil
@@ -211,7 +269,7 @@ func (s *Server) HTTPServer(addr string) (*http.Server, error) {
 		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      15 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}, nil
 }
@@ -270,8 +328,8 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, leaseErr)
 		return
 	}
-	if s.telemetry != nil {
-		if rec, found := s.telemetry.GetTask(string(taskID)); found {
+	if col := s.getTelemetry(); col != nil {
+		if rec, found := col.GetTask(string(taskID)); found {
 			resp.Telemetry = &rec
 		}
 	}
